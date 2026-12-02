@@ -1,0 +1,104 @@
+appId: io.twentysixty.mobileagent.dev
+tags: [local]
+---
+- runFlow: ../subflows/signup-both.yaml
+- runFlow: ../subflows/connect-peers.yaml
+
+- tapOn: "Bob"
+- runFlow:
+    file: ../subflows/wait-peer-features.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.dev
+      PEER_APP_ID: io.twentysixty.mobileagent.st
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.st
+- runFlow:
+    file: ../subflows/wait-peer-features.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.st
+      PEER_APP_ID: io.twentysixty.mobileagent.dev
+- tapOn: { id: "composer-input" }
+- inputText: "first from Bob"
+- tapOn: { id: "composer-send" }
+- extendedWaitUntil:
+    visible: "first from Bob"
+    timeout: 30000
+- tapOn: { id: "composer-input" }
+- inputText: "second from Bob"
+- tapOn: { id: "composer-send" }
+- extendedWaitUntil:
+    visible: "second from Bob"
+    timeout: 30000
+
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.dev
+- extendedWaitUntil:
+    visible: "second from Bob"
+    timeout: 60000
+- tapOn: { id: "composer-input" }
+- inputText: "info from Alice"
+- tapOn: { id: "composer-send" }
+- extendedWaitUntil:
+    visible: { id: "message-state-(submitted|received|viewed)" }
+    timeout: 30000
+
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.st
+- extendedWaitUntil:
+    visible: "info from Alice"
+    timeout: 60000
+
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.dev
+- extendedWaitUntil:
+    visible: { id: "message-state-viewed" }
+    timeout: 60000
+- longPressOn: "info from Alice"
+- extendedWaitUntil:
+    visible: { id: "message-action-info" }
+    timeout: 15000
+- tapOn: { id: "message-action-info" }
+- extendedWaitUntil:
+    visible: "Read .*"
+    timeout: 15000
+- assertVisible: "Received .*"
+- takeScreenshot: l19-a-info
+- back
+
+- longPressOn: "first from Bob"
+- extendedWaitUntil:
+    visible: { id: "message-action-select" }
+    timeout: 15000
+- tapOn: { id: "message-action-select" }
+- tapOn: "second from Bob"
+- extendedWaitUntil:
+    visible:
+      id: "selecting-count"
+      text: "2 selected"
+    timeout: 10000
+- tapOn: { id: "selecting-delete" }
+- extendedWaitUntil:
+    visible: { id: "modal-confirm" }
+    timeout: 10000
+- tapOn: { id: "modal-confirm" }
+- extendedWaitUntil:
+    notVisible: "first from Bob"
+    timeout: 15000
+- assertNotVisible: "second from Bob"
+- assertVisible: "info from Alice"
+- takeScreenshot: l19-a-deleted
+
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.st
+- assertVisible: "first from Bob"
+- assertVisible: "second from Bob"

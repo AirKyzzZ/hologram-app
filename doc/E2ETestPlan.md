@@ -335,6 +335,8 @@ must decide if the flows that need a connection can share one (section 8).
 | L15 | Share text and an image from another app (`am start -a android.intent.action.SEND`) (Android only) | Share from other apps |
 | L16 | Screen lock: "instant" asks for the PIN when the app comes back. "Off" does not ask when the app comes back, but a cold start always asks. (Android only) | Privacy |
 | L17 | Upgrade: install the build of the last release, make data with L03–L07, install the new build over it, then exchange more messages (Android only, before a release) | Wallet restore with migration |
+| L18 | Start a chat from the new chat button and send a message. Settings > Connections lists the peer and opens its details. | New chat, Connections |
+| L19 | Message info shows "Received" and "Read". Select two messages and delete them for me. The peer keeps them. | Message actions |
 
 ### 7.2 External suite (does not block a merge)
 
@@ -439,7 +441,7 @@ e2e/
   maestro/
     config.yaml
     subflows/               signup, open-link, accept-offer, unlock, ...
-    local/                  L01–L17
+    local/                  L01–L19
     external/               X01–X18
     scripts/                runScript helpers (chatbot and playground APIs, links)
   fixtures/                 image.jpg, video.mp4, voice.m4a, doc.pdf, avatar.png (+ sha256)

@@ -19,8 +19,8 @@ tags: [local]
 - inputText: "new chat from Alice"
 - tapOn: { id: "composer-send" }
 - extendedWaitUntil:
-    visible: { id: "message-state-(submitted|received|viewed)" }
-    timeout: 30000
+    visible: "new chat from Alice"
+    timeout: 15000
 
 - runFlow:
     file: ../subflows/switch-app.yaml

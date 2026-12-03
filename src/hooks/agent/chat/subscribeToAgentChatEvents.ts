@@ -1,41 +1,46 @@
-import { CallOfferMessage } from '@2060.io/credo-ts-didcomm-calls'
+import { RecordUpdatedEvent, RepositoryEventTypes, tryParseDid } from '@credo-ts/core'
+import {
+  DidCommBasicMessage,
+  DidCommBasicMessageV2,
+  DidCommConnectionRecord,
+  DidCommConnectionType,
+  DidCommCredentialEventTypes,
+  DidCommCredentialState,
+  DidCommCredentialStateChangedEvent,
+  DidCommEventTypes,
+  DidCommMessage,
+  DidCommMessageProcessedEvent,
+  DidCommMessageSentEvent,
+  DidCommOutOfBandInvitation,
+  DidCommOutOfBandInvitationV2,
+  DidCommOutOfBandState,
+  DidCommProofEventTypes,
+  DidCommProofState,
+  DidCommProofStateChangedEvent,
+  DidCommProposeCredentialV2Message,
+  DidCommProposePresentationV2Message,
+  OutboundMessageSendStatus,
+  parseMessageType,
+} from '@credo-ts/didcomm'
+import { CallOfferMessage } from '@credo-ts/didcomm-calls'
 import {
   DidCommMediaSharingEventTypes,
   DidCommMediaSharingRecord,
   DidCommMediaSharingState,
   DidCommMediaSharingStateChangedEvent,
   DidCommShareMediaMessage,
-} from '@2060.io/credo-ts-didcomm-media-sharing'
-import { MrzDataRequestMessage } from '@2060.io/credo-ts-didcomm-mrtd'
-import { DidCommMessageReactionsReceivedEvent, DidCommReactionsEventTypes } from '@2060.io/credo-ts-didcomm-reactions'
+} from '@credo-ts/didcomm-media-sharing'
+import { MrzDataRequestMessage } from '@credo-ts/didcomm-mrtd'
+import { DidCommAnswerMessage, DidCommQuestionMessage } from '@credo-ts/didcomm-question-answer'
+import { DidCommMessageReactionsReceivedEvent, DidCommReactionsEventTypes } from '@credo-ts/didcomm-reactions'
 import {
   DidCommMessageReceipt,
   DidCommMessageReceiptOptions,
   MessageReceiptsReceivedEvent,
   MessageState,
   ReceiptsEventTypes,
-} from '@2060.io/credo-ts-didcomm-receipts'
-import { DidCommConnectionProfileUpdatedEvent, DidCommProfileEventTypes } from '@2060.io/credo-ts-didcomm-user-profile'
-import { DidCommProposeCredentialV1Message } from '@credo-ts/anoncreds'
-import { RecordUpdatedEvent, RepositoryEventTypes, tryParseDid } from '@credo-ts/core'
-import {
-  DidCommBasicMessage,
-  DidCommConnectionRecord,
-  DidCommConnectionType,
-  DidCommEventTypes,
-  DidCommMessage,
-  DidCommMessageProcessedEvent,
-  DidCommMessageSentEvent,
-  DidCommOutOfBandInvitation,
-  DidCommOutOfBandState,
-  DidCommProofEventTypes,
-  DidCommProofState,
-  DidCommProofStateChangedEvent,
-  DidCommProposePresentationV2Message,
-  OutboundMessageSendStatus,
-  parseMessageType,
-} from '@credo-ts/didcomm'
-import { AnswerMessage, QuestionMessage } from '@credo-ts/question-answer'
+} from '@credo-ts/didcomm-receipts'
+import { DidCommConnectionProfileUpdatedEvent, DidCommProfileEventTypes } from '@credo-ts/didcomm-user-profile'
 import { ChatEntryRole, ChatEntryState, ChatEntryType, InvitationMetadata } from '@src/model'
 import { InvitationState } from '@src/model/InvitationState'
 import { AgentActionQueueSingleton } from '@src/services/AgentActionQueueSingleton'
@@ -144,7 +149,7 @@ export function subscribeToAgentChatEvents(
       })
     }
 
-    if (messageType.protocolName === QuestionMessage.type.protocolName) {
+    if (messageType.protocolName === DidCommQuestionMessage.type.protocolName) {
       const [record] = await agent.modules.questionAnswer.findAllByQuery({ threadId: message.threadId })
       if (!record) return
       await handleQuestionAnswerRecordChanges({
@@ -156,8 +161,12 @@ export function subscribeToAgentChatEvents(
       })
     }
 
-    if (messageType.protocolName === DidCommProposeCredentialV1Message.type.protocolName) {
-      const [record] = await agent.didcomm.credentials.findAllByQuery({ threadId: message.threadId })
+    if (messageType.protocolName === DidCommProposeCredentialV2Message.type.protocolName) {
+      // The same offer can come again on a new connection: more than one record then has this thread id
+      const [record] = await agent.didcomm.credentials.findAllByQuery({
+        threadId: message.threadId,
+        ...(connection && { connectionId: connection.id }),
+      })
       if (!record) return
       await handleCredentialExchangeRecordChanges({
         agent,
@@ -170,7 +179,10 @@ export function subscribeToAgentChatEvents(
     }
 
     if (messageType.protocolName === DidCommProposePresentationV2Message.type.protocolName) {
-      const [record] = await agent.didcomm.proofs.findAllByQuery({ threadId: message.threadId })
+      const [record] = await agent.didcomm.proofs.findAllByQuery({
+        threadId: message.threadId,
+        ...(connection && { connectionId: connection.id }),
+      })
       if (!record) return
       await handleProofExchangeRecordChanges({
         agent,
@@ -267,6 +279,7 @@ export function subscribeToAgentChatEvents(
   }
 
   const agentMessageProcessedListener = async (data: DidCommMessageProcessedEvent) => {
+    if (!data.payload.handled) return
     const connection = data.payload.connection
     const receivedAt = data.payload.receivedAt
 
@@ -282,11 +295,13 @@ export function subscribeToAgentChatEvents(
 
     if (connection && supportsMessageReceipts(connection)) {
       const validMessagesTypesForReceipts = [
-        QuestionMessage.type.messageTypeUri,
-        AnswerMessage.type.messageTypeUri,
+        DidCommQuestionMessage.type.messageTypeUri,
+        DidCommAnswerMessage.type.messageTypeUri,
         DidCommBasicMessage.type.messageTypeUri,
+        DidCommBasicMessageV2.type.messageTypeUri,
         DidCommShareMediaMessage.type.messageTypeUri,
         DidCommOutOfBandInvitation.type.messageTypeUri,
+        DidCommOutOfBandInvitationV2.type.messageTypeUri,
         DidCommProposePresentationV2Message.type.messageTypeUri,
       ]
       if (validMessagesTypesForReceipts.includes(data.payload.message.type)) {
@@ -313,6 +328,31 @@ export function subscribeToAgentChatEvents(
   }
 
   const oobListener = async (event: OutOfBandInvitationEvent) => {
+    if (event.payload.action === 'Unsupported') {
+      const { connection, invitation, did, didcommVersions, messageId } = event.payload
+      if (!connection) return
+      const thread = findOrCreateChatThread(realm, connection)
+      createChatEntry(realm, {
+        associatedRecordId: '',
+        chatThreadId: thread.id,
+        type: ChatEntryType.Invitation,
+        role: ChatEntryRole.Receiver,
+        state: ChatEntryState.Received,
+        metadata: {
+          state: InvitationState.Unsupported,
+          label: invitation.label ?? 'Unlabeled',
+          did,
+          didcommVersions: didcommVersions.join(','),
+        },
+        createdAt: new Date().getTime(),
+        associatedMessageId: messageId,
+      })
+      if (thread.id !== getActiveChatThreadId()) {
+        addUnread(realm, thread.id, 1)
+      }
+      return
+    }
+
     const outOfBandRecord = event.payload.outOfBandRecord
     const action = event.payload.action
 
@@ -363,6 +403,9 @@ export function subscribeToAgentChatEvents(
               imageUrl,
               did,
             }
+
+      // No await between this check and createChatEntry, or a concurrent Received event for the same message passes it too
+      if (event.payload.messageId && findAllByAssociatedMessageId(realm, event.payload.messageId).length) return
 
       // New Invitation Received ChatEntry
       createChatEntry(realm, {
@@ -416,6 +459,21 @@ export function subscribeToAgentChatEvents(
     })
   }
 
+  // DidCommMessageProcessed for the issued credential only fires once the ack is sent, so a failed ack would skip it
+  const credentialStateChangedListener = async (event: DidCommCredentialStateChangedEvent) => {
+    const record = event.payload.credentialExchangeRecord
+    if (record.state !== DidCommCredentialState.Done) return
+    const message = await agent.didcomm.credentials.findCredentialMessage(record.id)
+    if (!message) return
+    await handleCredentialExchangeRecordChanges({
+      agent,
+      realm,
+      record,
+      activeChatThreadId: getActiveChatThreadId(),
+      message,
+    })
+  }
+
   agent.events.on(RepositoryEventTypes.RecordUpdated, mediaSharingMetadataUpdateListener)
   agent.events.on(DidCommMediaSharingEventTypes.StateChanged, mediaSharingCreationEventListener)
   agent.events.on(DidCommEventTypes.DidCommMessageSent, agentMessageSentEventListener)
@@ -425,6 +483,7 @@ export function subscribeToAgentChatEvents(
   agent.events.on(OutOfBandInvitationEventTypes.OutOfBandInvitationEvent, oobListener)
   agent.events.on(DidCommProfileEventTypes.ConnectionProfileUpdated, connectionProfileListener)
   agent.events.on(DidCommProofEventTypes.ProofStateChanged, proofStateChangedListener)
+  agent.events.on(DidCommCredentialEventTypes.DidCommCredentialStateChanged, credentialStateChangedListener)
 
   return () => {
     agent.events.off(RepositoryEventTypes.RecordUpdated, mediaSharingMetadataUpdateListener)
@@ -436,5 +495,6 @@ export function subscribeToAgentChatEvents(
     agent.events.off(OutOfBandInvitationEventTypes.OutOfBandInvitationEvent, oobListener)
     agent.events.off(DidCommProfileEventTypes.ConnectionProfileUpdated, connectionProfileListener)
     agent.events.off(DidCommProofEventTypes.ProofStateChanged, proofStateChangedListener)
+    agent.events.off(DidCommCredentialEventTypes.DidCommCredentialStateChanged, credentialStateChangedListener)
   }
 }

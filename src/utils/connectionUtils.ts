@@ -1,14 +1,10 @@
-import { CallOfferMessage, DidCommCallRole } from '@2060.io/credo-ts-didcomm-calls'
-import { DidCommShareMediaMessage } from '@2060.io/credo-ts-didcomm-media-sharing'
-import { MessageReactionsMessage } from '@2060.io/credo-ts-didcomm-reactions'
-import { DidCommMessageReceiptsMessage } from '@2060.io/credo-ts-didcomm-receipts'
-import { DidCommProfileMessage, getConnectionProfile, PictureData } from '@2060.io/credo-ts-didcomm-user-profile'
 import { AgentContext, DidKey, JsonTransformer, Kms, tryParseDid } from '@credo-ts/core'
 import {
   DidCommConnectionRecord,
   DidCommConnectionRepository,
   DidCommConnectionService,
   DidCommConnectionsApi,
+  DidCommConnectionType,
   DidCommDidExchangeState,
   DidCommKeylistUpdateAction,
   DidCommMediationRecipientService,
@@ -17,6 +13,11 @@ import {
   DidCommProtocol,
   KeylistUpdateActionV2,
 } from '@credo-ts/didcomm'
+import { CallOfferMessage, DidCommCallRole } from '@credo-ts/didcomm-calls'
+import { DidCommShareMediaMessage } from '@credo-ts/didcomm-media-sharing'
+import { MessageReactionsMessage } from '@credo-ts/didcomm-reactions'
+import { DidCommMessageReceiptsMessage } from '@credo-ts/didcomm-receipts'
+import { DidCommProfileMessage, getConnectionProfile, PictureData } from '@credo-ts/didcomm-user-profile'
 import { ConnectionType } from '@src/model'
 import { MobileAgent } from '@src/services/agent/MobileAgent'
 import { dataUrl } from './index'
@@ -25,9 +26,10 @@ import { log, logError, logWarn } from './log'
 export const getConnectionDisplayName = (connection: DidCommConnectionRecord) => {
   const profile = getConnectionProfile(connection)
   const nameDisplayName = profile?.displayName
-  const nameAlias = connection.alias
+  const nameAlias = isService(connection) ? connection.alias : undefined
   const namelabel = connection?.theirLabel
-  const nameDid = connection.did
+  // `connection.did` is our own pairwise DID: it never identifies the other party
+  const nameDid = isService(connection) ? connection.invitationDid : connection.theirDid
   const displayName = nameAlias || nameDisplayName || namelabel || nameDid || ''
   return displayName
 }
@@ -52,6 +54,14 @@ export const getPictureDataUrl = (displayPictureData: PictureData) => {
     ? displayPictureData.links[0]
     : dataUrl(displayPictureData.mimeType, displayPictureData.base64)
 }
+
+// Alias that the sign-up gives to the mediator connection
+export const MEDIATOR_CONNECTION_ALIAS = 'Mediator'
+
+// The Mediator connection type arrives with the mediation grant. Before that, only the alias
+// identifies the mediator connection.
+export const isMediatorConnection = (connection: DidCommConnectionRecord) =>
+  connection.connectionTypes.includes(DidCommConnectionType.Mediator) || connection.alias === MEDIATOR_CONNECTION_ALIAS
 
 export const isService = (connection: DidCommConnectionRecord) =>
   connection.invitationDid !== undefined && !connection.invitationDid.startsWith('did:peer')

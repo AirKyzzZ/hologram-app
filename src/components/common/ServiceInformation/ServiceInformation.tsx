@@ -1,33 +1,33 @@
-import ProofOfTrust from '@src/components/common/ProofOfTrust'
+import ProofOfTrustCard from '@src/components/common/ProofOfTrustCard'
 import { ServiceInfo } from '@src/model'
-import React, { memo } from 'react'
-import { View } from 'react-native'
-import ServiceMainInfo from './ServiceMainInfo'
+import React, { memo, ReactNode } from 'react'
 
 type Props = {
   initialServiceInfo: ServiceInfo
   isFetchingInfo: boolean
   serviceInfo: ServiceInfo | undefined
   failedFetchInfo: boolean
+  onRetry?: () => void
+  ask?: ReactNode
 }
 
-const ServiceInformation = ({ initialServiceInfo, isFetchingInfo, serviceInfo, failedFetchInfo }: Props) => {
-  const serviceInfoToDisplay = serviceInfo ?? initialServiceInfo
-
-  return (
-    <View>
-      <ServiceMainInfo
-        serviceInfo={serviceInfoToDisplay}
-        isFetchingInfo={isFetchingInfo}
-        failedFetchInfo={failedFetchInfo}
-      />
-      <ProofOfTrust
-        serviceInfo={serviceInfoToDisplay}
-        isFetchingInfo={isFetchingInfo}
-        failedFetchInfo={failedFetchInfo}
-      />
-    </View>
-  )
-}
+const ServiceInformation = ({
+  initialServiceInfo,
+  isFetchingInfo,
+  serviceInfo,
+  failedFetchInfo,
+  onRetry,
+  ask,
+}: Props) => (
+  <ProofOfTrustCard
+    serviceInfo={serviceInfo ?? initialServiceInfo}
+    isFetchingInfo={isFetchingInfo}
+    failedFetchInfo={failedFetchInfo}
+    onRetry={onRetry}
+    ask={ask}
+    declaredName={initialServiceInfo.name}
+    declaredLogoUrl={initialServiceInfo.logoUrl}
+  />
+)
 
 export default memo(ServiceInformation)

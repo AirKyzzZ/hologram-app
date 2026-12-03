@@ -1,20 +1,8 @@
-import { DidCommCallsModule } from '@2060.io/credo-ts-didcomm-calls'
-import { DidCommMediaSharingModule } from '@2060.io/credo-ts-didcomm-media-sharing'
-import { DidCommMrtdModule } from '@2060.io/credo-ts-didcomm-mrtd'
-import { DidCommReactionsModule } from '@2060.io/credo-ts-didcomm-reactions'
-import { DidCommReceiptsModule } from '@2060.io/credo-ts-didcomm-receipts'
-import { DidCommShortenUrlModule } from '@2060.io/credo-ts-didcomm-shorten-url'
-import { DidCommUserProfileModule, DidCommUserProfileModuleConfig } from '@2060.io/credo-ts-didcomm-user-profile'
-import { ActionMenuModule } from '@credo-ts/action-menu'
+import { AnonCredsModule } from '@credo-ts/anoncreds'
 import {
   AnonCredsDidCommCredentialFormatService,
   AnonCredsDidCommProofFormatService,
-  AnonCredsModule,
-  DidCommCredentialV1Protocol,
-  DidCommProofV1Protocol,
-  LegacyIndyDidCommCredentialFormatService,
-  LegacyIndyDidCommProofFormatService,
-} from '@credo-ts/anoncreds'
+} from '@credo-ts/anoncreds/didcomm'
 import { AskarModule } from '@credo-ts/askar'
 import {
   Agent,
@@ -38,26 +26,31 @@ import {
   DidCommModule,
   DidCommProofV2Protocol,
 } from '@credo-ts/didcomm'
+import { DidCommActionMenuModule } from '@credo-ts/didcomm-action-menu'
+import { DidCommCallsModule } from '@credo-ts/didcomm-calls'
+import { DidCommMediaSharingModule } from '@credo-ts/didcomm-media-sharing'
+import { DidCommMrtdModule } from '@credo-ts/didcomm-mrtd'
 import { DidCommPushNotificationsFcmModule } from '@credo-ts/didcomm-push-notifications'
-import { QuestionAnswerModule } from '@credo-ts/question-answer'
-import { WebVhAnonCredsRegistry, WebVhDidResolver } from '@credo-ts/webvh'
+import { DidCommQuestionAnswerModule } from '@credo-ts/didcomm-question-answer'
+import { DidCommReactionsModule } from '@credo-ts/didcomm-reactions'
+import { DidCommReceiptsModule } from '@credo-ts/didcomm-receipts'
+import { DidCommShortenUrlModule } from '@credo-ts/didcomm-shorten-url'
+import { DidCommUserProfileModule, DidCommUserProfileModuleConfig } from '@credo-ts/didcomm-user-profile'
+import { WebVhDidResolver } from '@credo-ts/webvh'
+import { WebVhAnonCredsRegistry } from '@credo-ts/webvh/anoncreds'
 import { anoncreds } from '@hyperledger/anoncreds-react-native'
 import { askar } from '@openwallet-foundation/askar-react-native'
 import { DidCommVersion } from '@src/utils/developer'
-import { getAppCheckHeaders } from '@src/utils/firebaseUtils'
 import { walletDirectoryPath } from '@src/utils/RNFS'
 import { DidWebAnonCredsRegistry } from 'credo-ts-didweb-anoncreds'
-import { IndyVdrProxyAnonCredsRegistry, IndyVdrProxyDidResolver } from 'credo-ts-indy-vdr-proxy-client'
 import { MobileWsOutboundTransport } from '../transport/MobileWsOutboundTransport'
 
 const SECONDS_PER_DAY = 60 * 60 * 24
 
 export const getMobileAgentModules = (config: {
   mediatorPickupStrategy?: DidCommMediatorPickupStrategy
-  indyVDRProxyBaseUrl: string
   didcommVersions: DidCommVersion[]
 }) => {
-  const proxyBaseUrl = config.indyVDRProxyBaseUrl
   const { didcommVersions } = config
   return {
     askar: new AskarModule({
@@ -74,14 +67,6 @@ export const getMobileAgentModules = (config: {
           cacheOptions: { allowCaching: true, cacheDurationInSeconds: SECONDS_PER_DAY },
         }),
         new WebVhAnonCredsRegistry(),
-        new IndyVdrProxyAnonCredsRegistry({
-          proxyBaseUrl,
-          headers: getAppCheckHeaders,
-          cacheOptions: {
-            allowCaching: true,
-            cacheDurationInSeconds: SECONDS_PER_DAY,
-          },
-        }),
       ],
       anoncreds,
     }),
@@ -92,7 +77,6 @@ export const getMobileAgentModules = (config: {
         new WebDidResolver(),
         new KeyDidResolver(),
         new PeerDidResolver(),
-        new IndyVdrProxyDidResolver({ proxyBaseUrl, headers: getAppCheckHeaders }),
         new WebVhDidResolver(),
       ],
     }),
@@ -109,13 +93,9 @@ export const getMobileAgentModules = (config: {
       credentials: {
         autoAcceptCredentials: DidCommAutoAcceptCredential.Never,
         credentialProtocols: [
-          new DidCommCredentialV1Protocol({
-            indyCredentialFormat: new LegacyIndyDidCommCredentialFormatService(),
-          }),
           new DidCommCredentialV2Protocol({
             credentialFormats: [
               new AnonCredsDidCommCredentialFormatService(),
-              new LegacyIndyDidCommCredentialFormatService(),
               new DidCommJsonLdCredentialFormatService(),
             ],
           }),
@@ -131,21 +111,20 @@ export const getMobileAgentModules = (config: {
       proofs: {
         autoAcceptProofs: DidCommAutoAcceptProof.Never,
         proofProtocols: [
-          new DidCommProofV1Protocol({ indyProofFormat: new LegacyIndyDidCommProofFormatService() }),
           new DidCommProofV2Protocol({
-            proofFormats: [new AnonCredsDidCommProofFormatService(), new LegacyIndyDidCommProofFormatService()],
+            proofFormats: [new AnonCredsDidCommProofFormatService()],
           }),
         ],
       },
     }),
-    actionMenu: new ActionMenuModule({ strictStateChecking: false }),
+    actionMenu: new DidCommActionMenuModule({ strictStateChecking: false }),
     calls: new DidCommCallsModule(),
     reactions: new DidCommReactionsModule(),
     media: new DidCommMediaSharingModule(),
     mrtd: new DidCommMrtdModule(),
     profile: new DidCommUserProfileModule(new DidCommUserProfileModuleConfig({ autoSendProfile: false })),
     pushNotifications: new DidCommPushNotificationsFcmModule(),
-    questionAnswer: new QuestionAnswerModule(),
+    questionAnswer: new DidCommQuestionAnswerModule(),
     receipts: new DidCommReceiptsModule(),
     shortenUrl: new DidCommShortenUrlModule(),
   } as const

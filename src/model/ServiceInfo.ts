@@ -1,6 +1,11 @@
-import { TrustResolutionOutcome } from '@verana-labs/verre'
+import type { EcsCredential, TrustPresentation } from '@src/services/verana/indexer'
 
-export type ServiceStatus = TrustResolutionOutcome
+export enum ServiceStatus {
+  Resolving = 'resolving',
+  Trusted = 'trusted',
+  Untrusted = 'untrusted',
+  Unverified = 'unverified',
+}
 
 export type BaseEntity = {
   countryCode: string
@@ -9,16 +14,7 @@ export type BaseEntity = {
   status: ServiceStatus
 }
 
-interface CertificationEntity extends BaseEntity {
-  trustRegistry: {
-    name: string
-    status: ServiceStatus
-  }
-}
-
-export interface ServiceProvider extends BaseEntity {
-  certificationEntity: CertificationEntity
-}
+export type ServiceProvider = BaseEntity
 
 export type ServiceInfo = {
   did: string
@@ -31,7 +27,12 @@ export type ServiceInfo = {
   name: string
   serviceProvider?: ServiceProvider
   status: ServiceStatus
-  lastTimeUpdated?: number
+  untrustedReason?: 'noDidDocument'
+  network?: { id: string; label: string; production: boolean }
+  evaluatedAtTime?: string
+  expiresAtTime?: string
+  ecsCredentials?: EcsCredential[]
+  presentations?: TrustPresentation[]
 }
 
 export type IssuerInfo = {

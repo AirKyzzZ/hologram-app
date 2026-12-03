@@ -1,4 +1,3 @@
-import { DidCommRequestPresentationV1Message, V1OfferCredentialMessage } from '@credo-ts/anoncreds'
 import { AgentContext, EventEmitter, isDid, tryParseDid, utils } from '@credo-ts/core'
 import {
   CreateOutOfBandInvitationConfig,
@@ -10,7 +9,9 @@ import {
   DidCommCredentialState,
   DidCommCredentialStateChangedEvent,
   DidCommDocumentService,
+  DidCommHandshakeProtocol,
   DidCommMediationRecipientApi,
+  DidCommModuleConfig,
   DidCommOfferCredentialV2Message,
   DidCommOutOfBandApi,
   DidCommOutOfBandInvitation,
@@ -23,18 +24,53 @@ import {
   DidCommProofStateChangedEvent,
   DidCommProposePresentationV2Message,
   DidCommRequestPresentationV2Message,
+  DidCommRouting,
   DidCommRoutingService,
+  DidCommTrustPingEventTypes,
+  DidCommVersion,
   parseMessageType,
   supportsIncomingMessageType,
+  TrustPingResponseReceivedEvent,
 } from '@credo-ts/didcomm'
 import { log, logError, logWarn } from '@src/utils'
-import { deletePendingConnection, findExistingConnection, isService } from '@src/utils/connectionUtils'
+import {
+  deletePendingConnection,
+  findExistingConnection,
+  getConnectionDisplayName,
+  isService,
+} from '@src/utils/connectionUtils'
 import { toast } from '@src/utils/toast'
 import { t } from 'i18next'
 import { filter, first, firstValueFrom, merge, timeout } from 'rxjs'
 import { getInCacheServiceInfo } from '../cache'
 import { MobileAgent } from '../MobileAgent'
 import { OutOfBandInvitationEvent, OutOfBandInvitationEventTypes } from './OutOfBandEvents'
+
+/**
+ * The DID of an invitation advertises only DIDComm versions that this agent does not support.
+ */
+export class UnsupportedDidcommVersionError extends Error {
+  public constructor(
+    public readonly did: string,
+    public readonly didcommVersions: DidCommVersion[]
+  ) {
+    super(t('invitation.errorUnsupportedDidcommVersion'))
+  }
+}
+
+/**
+ * Selects the DIDComm version for a connection to a public DID, as Credo does for an implicit invitation:
+ * v2 when the DID document and this agent both support it, otherwise v1.
+ */
+const selectDidcommVersion = async (agentContext: AgentContext, did: string) => {
+  const { versions } = await agentContext.dependencyManager
+    .resolve(DidCommDocumentService)
+    .getSupportedDidCommVersionsFromDidDoc(agentContext, did)
+  const agentVersions = agentContext.dependencyManager.resolve(DidCommModuleConfig).didcommVersions
+  const supported = versions.filter((version) => agentVersions.includes(version))
+  if (!supported.length) throw new UnsupportedDidcommVersionError(did, versions)
+  return supported.includes('v2') ? 'v2' : 'v1'
+}
 
 export enum DidcommInvitationType {
   ConnectionRequest = 'connection-request',
@@ -67,19 +103,10 @@ export const getOutOfBandRecord = async (
   if (ownInvitationRecord) {
     throw new Error(t('invitation.errorConnectToSelf'))
   }
-  // Check if there is a connection whose did is associated to the same id from the invitation
+  // Check if there is a connection whose did is associated to the same id from the invitation. The invitation
+  // still gets its own out-of-band record: the service learns of the scan when the wallet accepts the
+  // invitation on that connection ([VSA-DC-OOB-3]), so the record must exist for acceptInvitation.
   const existingConnection = await findExistingConnection(agentContext, invitation)
-
-  // Special case: this is a regular connection invitation and we are already connected: return the original
-  // oob record and do not do any further processing
-  const requests = invitation.getRequests()
-  const requestMessage = requests && requests.length ? requests[0] : undefined
-  if (existingConnection?.outOfBandId && !requestMessage) {
-    const oobRecordFromExistingConnection = await outOfBandApi.findById(existingConnection.outOfBandId)
-    if (oobRecordFromExistingConnection) {
-      return { outOfBandRecord: oobRecordFromExistingConnection, existingConnection }
-    }
-  }
 
   // We check if OOB Record with the same invitation ID exists and return it if that's the case
   const existingOobRecord = await outOfBandApi.findByReceivedInvitationId(invitation.id)
@@ -91,8 +118,8 @@ export const getOutOfBandRecord = async (
     invitation.thread?.parentThreadId && isDid(invitation.thread.parentThreadId)
       ? await outOfBandApi.receiveImplicitInvitation({
           did: invitation.thread.parentThreadId,
+          didCommVersion: await selectDidcommVersion(agentContext, invitation.thread.parentThreadId),
           label: invitation.label ?? '',
-          imageUrl: invitation.imageUrl,
           autoAcceptInvitation: false,
           autoAcceptConnection: false,
         })
@@ -121,9 +148,14 @@ type ProcessInvitationResult =
  * Process an implicit OOB invitation expressed as a public DID. Delegates to Credo's
  * receiveImplicitInvitation, which resolves the DID Doc and picks the highest mutually
  * supported DIDComm version (v2 if both sides support it, otherwise v1). Used when the
- * scanned input is a bare `did:` URI rather than a full OOB invitation.
+ * scanned input is a bare `did:` URI rather than a full OOB invitation, and for a forwarded invitation that
+ * the agent could not accept before it supported the DIDComm version of the service.
  */
-export const processImplicitInvitation = async (agent: MobileAgent, did: string): Promise<ProcessInvitationResult> => {
+export const processImplicitInvitation = async (
+  agent: MobileAgent,
+  did: string,
+  alias?: string
+): Promise<ProcessInvitationResult> => {
   try {
     const existingConnections = await agent.didcomm.connections.findByInvitationDid(did)
     if (existingConnections.length > 1) {
@@ -146,6 +178,8 @@ export const processImplicitInvitation = async (agent: MobileAgent, did: string)
     const { outOfBandRecord } = await agent.didcomm.oob.receiveImplicitInvitation({
       did,
       label: 'DID Invitation',
+      // Credo takes the label of a v1 implicit invitation from the alias
+      alias,
       autoAcceptInvitation: false,
       autoAcceptConnection: false,
     })
@@ -164,14 +198,102 @@ export const processImplicitInvitation = async (agent: MobileAgent, did: string)
   }
 }
 
+const ATTACHED_REQUEST_TIMEOUT_MS = 30 * 1000
+
+export const acceptInvitationAndWaitForRequest = async (
+  agent: MobileAgent,
+  invitation: DidCommOutOfBandInvitation,
+  outOfBandRecord: DidCommOutOfBandRecord,
+  existingConnection?: DidCommConnectionRecord,
+  label?: string
+): Promise<ProcessInvitationResult> => {
+  let connectionId: string | undefined
+
+  const credentialOffer = agent.events
+    .observable<DidCommCredentialStateChangedEvent>(DidCommCredentialEventTypes.DidCommCredentialStateChanged)
+    .pipe(
+      filter((event) => event.payload.credentialExchangeRecord.state === DidCommCredentialState.OfferReceived),
+      filter((event) =>
+        connectionId
+          ? event.payload.credentialExchangeRecord.connectionId === connectionId
+          : event.payload.credentialExchangeRecord.parentThreadId === invitation.id
+      )
+    )
+
+  const proofRequest = agent.events
+    .observable<DidCommProofStateChangedEvent>(DidCommProofEventTypes.ProofStateChanged)
+    .pipe(
+      filter((event) =>
+        [DidCommProofState.RequestReceived, DidCommProofState.ProposalReceived].includes(
+          event.payload.proofRecord.state
+        )
+      ),
+      filter((event) =>
+        connectionId
+          ? event.payload.proofRecord.connectionId === connectionId
+          : event.payload.proofRecord.parentThreadId === invitation.id
+      )
+    )
+
+  const eventPromise = firstValueFrom(
+    merge(credentialOffer, proofRequest).pipe(first(), timeout(ATTACHED_REQUEST_TIMEOUT_MS))
+  )
+  eventPromise.catch(() => undefined)
+  const { connectionRecord } = await acceptInvitation(agent.context, { outOfBandId: outOfBandRecord.id, label })
+  connectionId = connectionRecord?.id
+  const isConnectionService = connectionRecord ? isService(connectionRecord) : false
+  if (!isConnectionService && connectionRecord?.id) {
+    agent.didcomm.connections.addConnectionType(connectionRecord.id, 'Ephemeral')
+  }
+  try {
+    const event = await eventPromise
+    if (event.type === DidCommCredentialEventTypes.DidCommCredentialStateChanged) {
+      return {
+        success: true,
+        invitationType: DidcommInvitationType.CredentialOffer,
+        existingConnectionId: existingConnection?.id,
+        recordId: event.payload.credentialExchangeRecord.id,
+      }
+    } else if (event.type === DidCommProofEventTypes.ProofStateChanged) {
+      if (event.payload.proofRecord.state === DidCommProofState.RequestReceived) {
+        return {
+          success: true,
+          invitationType: DidcommInvitationType.PresentationRequest,
+          existingConnectionId: existingConnection?.id,
+          recordId: event.payload.proofRecord.id,
+        }
+      }
+      return {
+        success: true,
+        invitationType: DidcommInvitationType.CredentialPresentation,
+        existingConnectionId: existingConnection?.id,
+        recordId: event.payload.proofRecord.id,
+      }
+    }
+  } catch (error) {
+    logError(`Error while waiting for credential offer or proof request. Deleting out of band record`)
+    const outOfBandRepository = agent.dependencyManager.resolve(DidCommOutOfBandRepository)
+    await outOfBandRepository.deleteById(agent.context, outOfBandRecord.id)
+
+    if (!existingConnection && connectionRecord && connectionRecord.outOfBandId === outOfBandRecord.id) {
+      log(`Deleting connection`)
+      await deletePendingConnection(agent, connectionRecord)
+    }
+    return {
+      success: false,
+      error: (error as Error).message,
+    }
+  }
+  return { success: false, error: 'No credential offer or proof request received' }
+}
+
 /**
  * Process a DIDComm invitation by assigning an out of band record to it. In case of regular connection
  * invitations, it will return specifying if there was already a connection associated to it.
  *
- * In case of Presentation Requests and Credential Offers, it will automatically accept the invitation in
- * order to process the request messages. Later on the user can actually accept or refuse the request
- * specifically. In these cases, we'll attempt to reuse any existing connection. In order for this to work,
- * both receiver and requester agents must be online. Otherwise, the flow will timeout and cancelled.
+ * Presentation Requests and Credential Offers from a service we are not connected to yet come back as
+ * connection requests, so nothing is sent before the user accepts. Otherwise the invitation is accepted on
+ * the existing connection to process the request message, which needs both agents online or it times out.
  *
  * @param agent
  * @param invitation
@@ -202,9 +324,7 @@ export const processInvitation = async (
 
     const parsedMessageType = parseMessageType(requestMessage['@type'])
     const isValidRequestMessage =
-      supportsIncomingMessageType(parsedMessageType, V1OfferCredentialMessage.type) ||
       supportsIncomingMessageType(parsedMessageType, DidCommOfferCredentialV2Message.type) ||
-      supportsIncomingMessageType(parsedMessageType, DidCommRequestPresentationV1Message.type) ||
       supportsIncomingMessageType(parsedMessageType, DidCommRequestPresentationV2Message.type) ||
       supportsIncomingMessageType(parsedMessageType, DidCommProposePresentationV2Message.type)
 
@@ -212,99 +332,22 @@ export const processInvitation = async (
       throw new Error('Message request is not from supported protocol.')
     }
 
-    // eslint-disable-next-line prefer-const
-    let connectionId: string | undefined
-
-    const credentialOffer = agent.events
-      .observable<DidCommCredentialStateChangedEvent>(DidCommCredentialEventTypes.DidCommCredentialStateChanged)
-      .pipe(
-        filter((event) => event.payload.credentialExchangeRecord.state === DidCommCredentialState.OfferReceived),
-        filter((event) =>
-          connectionId
-            ? event.payload.credentialExchangeRecord.connectionId === connectionId
-            : event.payload.credentialExchangeRecord.parentThreadId === invitation.id
-        )
-      )
-
-    const proofRequest = agent.events
-      .observable<DidCommProofStateChangedEvent>(DidCommProofEventTypes.ProofStateChanged)
-      .pipe(
-        filter((event) =>
-          [DidCommProofState.RequestReceived, DidCommProofState.ProposalReceived].includes(
-            event.payload.proofRecord.state
-          )
-        ),
-        filter((event) =>
-          connectionId
-            ? event.payload.proofRecord.connectionId === connectionId
-            : event.payload.proofRecord.parentThreadId === invitation.id
-        )
-      )
-
-    const eventPromise = firstValueFrom(
-      merge(credentialOffer, proofRequest).pipe(
-        first(),
-        // Wait up to 10 seconds to receive event: TODO add possibility of canceling the process
-        timeout(10 * 1000)
-      )
+    // The offer or the request screen comes right after the scan, with no connection screen in between:
+    // that screen resolves the trust of the service and lets the user refuse. The wallet reuses the
+    // connection that it holds with the service, or opens one.
+    const { displayName } = await agent.modules.profile.getUserProfileData()
+    return await acceptInvitationAndWaitForRequest(
+      agent,
+      invitation,
+      outOfBandRecord,
+      existingConnection,
+      displayName ?? undefined
     )
-    const { connectionRecord } = await acceptInvitation(agent.context, { outOfBandId: outOfBandRecord.id })
-    connectionId = connectionRecord?.id
-    const isConnectionService = connectionRecord ? isService(connectionRecord) : false
-    if (!isConnectionService && connectionRecord?.id) {
-      agent.didcomm.connections.addConnectionType(connectionRecord.id, 'Ephemeral')
-    }
-    try {
-      const event = await eventPromise
-      if (event.type === DidCommCredentialEventTypes.DidCommCredentialStateChanged) {
-        return {
-          success: true,
-          invitationType: DidcommInvitationType.CredentialOffer,
-          existingConnectionId: existingConnection?.id,
-          recordId: event.payload.credentialExchangeRecord.id,
-        }
-      } else if (event.type === DidCommProofEventTypes.ProofStateChanged) {
-        if (event.payload.proofRecord.state === DidCommProofState.RequestReceived) {
-          return {
-            success: true,
-            invitationType: DidcommInvitationType.PresentationRequest,
-            existingConnectionId: existingConnection?.id,
-            recordId: event.payload.proofRecord.id,
-          }
-        }
-        return {
-          success: true,
-          invitationType: DidcommInvitationType.CredentialPresentation,
-          existingConnectionId: existingConnection?.id,
-          recordId: event.payload.proofRecord.id,
-        }
-      }
-    } catch (error) {
-      logError(`Error while waiting for credential offer or proof request. Deleting out of band record`)
-      // Delete OOB record
-      const outOfBandRepository = agent.dependencyManager.resolve(DidCommOutOfBandRepository)
-      await outOfBandRepository.deleteById(agent.context, outOfBandRecord.id)
-
-      // Delete connection record (only if it was created from this flow)
-      if (!existingConnection && connectionRecord) {
-        log(`Deleting connection`)
-        await deletePendingConnection(agent, connectionRecord)
-      }
-      return {
-        success: false,
-        error: (error as Error).message,
-      }
-    }
   } catch (error) {
     return {
       success: false,
       error: (error as Error).message,
     }
-  }
-
-  return {
-    success: false,
-    error: 'Unknown error',
   }
 }
 export const createInvitation = async (
@@ -323,11 +366,20 @@ export const getOutOfBandRecordById = async (agent: MobileAgent, outOfBandId: st
   return oobRecord
 }
 
-export const createOobInvitation = (connection: DidCommConnectionRecord) => {
-  if (connection.didcommVersion === 'v2') {
-    if (!connection.invitationDid) {
-      throw new Error('Cannot create v2 OOB invitation: connection has no invitationDid')
-    }
+/**
+ * Builds the invitation that refers a contact to the given connection.
+ *
+ * With a destination of a different DIDComm version, the invitation is a v1 OOB whose pthid is the DID of
+ * the source. The receiver handles it as an implicit invitation and selects the version from the DID
+ * document, so the versions of the source and of the destination do not have to match.
+ */
+export const createOobInvitation = (connection: DidCommConnectionRecord, destination?: DidCommConnectionRecord) => {
+  const isV2Source = connection.didcommVersion === 'v2'
+  if (isV2Source && !connection.invitationDid) {
+    throw new Error('Cannot create OOB invitation: v2 connection has no invitationDid')
+  }
+  const isV2Destination = destination ? destination.didcommVersion === 'v2' : isV2Source
+  if (isV2Source && isV2Destination && connection.invitationDid) {
     return new DidCommOutOfBandInvitationV2({
       from: connection.invitationDid,
       body: { accept: ['didcomm/v2'] },
@@ -337,9 +389,10 @@ export const createOobInvitation = (connection: DidCommConnectionRecord) => {
   const jsonInvitation = {
     '@type': DidCommOutOfBandInvitation.type.messageTypeUri,
     '@id': utils.uuid(),
-    label: connection.theirLabel,
+    // A v2 connection has no label and no handshake protocol
+    label: isV2Source ? getConnectionDisplayName(connection) : connection.theirLabel,
     services: [connection.invitationDid],
-    handshake_protocols: [connection.protocol ?? 'https://didcomm.org/didexchange/1.0'],
+    handshake_protocols: [(!isV2Source && connection.protocol) || 'https://didcomm.org/didexchange/1.0'],
     accept: ['didcomm/aip1', 'didcomm/aip2;env=rfc19'],
   }
   const outOfBandInvitation = DidCommOutOfBandInvitation.fromJson(jsonInvitation)
@@ -360,15 +413,27 @@ export async function acceptInvitation(
     (outOfBandRecord.getTag('parentConnectionId') as string | undefined) ?? options.connectionId
 
   const routing = await getMediationRouting(agentContext)
+  const label = options.label ?? ''
 
-  const { connectionRecord: newConnection } = await outOfBandApi.acceptInvitation(options.outOfBandId, {
-    label: options.label ?? '',
+  const { connectionRecord: acceptedConnection } = await outOfBandApi.acceptInvitation(options.outOfBandId, {
+    label,
     routing,
     reuseConnection: true,
   })
 
+  // Credo confirms a v1 reuse itself, with handshake-reuse-accepted. A v2 reuse has no such message: the
+  // wallet confirms it with a trust ping that carries the invitation as pthid ([VSA-DC-OOB-3]). When the
+  // invitation carries a request, the answer to that request carries the pthid instead, and no ping is needed.
+  const hasRequests = Boolean(outOfBandRecord.outOfBandInvitation.getRequests()?.length)
+  const isReusedV2Connection =
+    acceptedConnection?.didcommVersion === 'v2' && acceptedConnection.outOfBandId !== outOfBandRecord.id
+  const newConnection =
+    acceptedConnection && isReusedV2Connection && !hasRequests
+      ? await confirmReuse(agentContext, outOfBandRecord, acceptedConnection, { label, routing })
+      : acceptedConnection
+
   // Associate any service info related to the new connection that we have may cached
-  if (newConnection?.invitationDid) {
+  if (newConnection?.invitationDid && isService(newConnection)) {
     const serviceInfo = await getInCacheServiceInfo(newConnection?.invitationDid, agentContext)
     newConnection.alias = serviceInfo?.name ?? newConnection.alias
     newConnection.imageUrl = serviceInfo?.logoUrl ?? newConnection.imageUrl
@@ -394,6 +459,55 @@ export async function acceptInvitation(
   })
 
   return { connectionRecord: newConnection }
+}
+
+const REUSE_CONFIRMATION_TIMEOUT_MS = 15 * 1000
+
+/**
+ * Confirms the reuse of a DIDComm v2 connection for an invitation. Credo armed the invitation id as the pthid of
+ * the next outbound message, so the trust ping carries it, and the ping-response is the acceptance of the
+ * inviter. Without a response the wallet opens a new connection instead, as Credo does for a v1 handshake-reuse
+ * that is not accepted. A ping that cannot be sent is an error of the caller: the pthid stays armed.
+ */
+const confirmReuse = async (
+  agentContext: AgentContext,
+  outOfBandRecord: DidCommOutOfBandRecord,
+  connection: DidCommConnectionRecord,
+  options: { label: string; routing?: DidCommRouting }
+): Promise<DidCommConnectionRecord> => {
+  const connectionsApi = agentContext.dependencyManager.resolve(DidCommConnectionsApi)
+  const eventEmitter = agentContext.dependencyManager.resolve(EventEmitter)
+
+  // Subscribe before the send, so that a fast response is not missed
+  let pingThreadId: string | undefined
+  const response = firstValueFrom(
+    eventEmitter
+      .observable<TrustPingResponseReceivedEvent>(DidCommTrustPingEventTypes.DidCommTrustPingResponseReceivedEvent)
+      .pipe(
+        filter((event) => pingThreadId !== undefined && event.payload.message.threadId === pingThreadId),
+        first(),
+        timeout(REUSE_CONFIRMATION_TIMEOUT_MS)
+      )
+  )
+  response.catch(() => undefined)
+
+  const ping = await connectionsApi.sendPing(connection.id, { responseRequested: true })
+  pingThreadId = ping.threadId
+
+  try {
+    await response
+    log(`Invitation ${outOfBandRecord.id} accepted on the existing connection ${connection.id}`)
+    return connection
+  } catch {
+    logWarn(
+      `No answer to the reuse of connection ${connection.id} for invitation ${outOfBandRecord.id}. Opening a new connection`
+    )
+    return connectionsApi.acceptOutOfBandInvitation(outOfBandRecord, {
+      label: options.label,
+      protocol: DidCommHandshakeProtocol.None,
+      routing: options.routing,
+    })
+  }
 }
 
 const getMediationRouting = async (agentContext: AgentContext) => {

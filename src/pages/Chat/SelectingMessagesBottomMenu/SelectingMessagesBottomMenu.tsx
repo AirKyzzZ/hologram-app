@@ -73,16 +73,18 @@ const SelectingMessagesBottomMenu = ({
   return (
     <View style={styles.container}>
       <TouchableOpacity
+        testID="selecting-delete"
         disabled={!isDeleteButtonEnabled}
         onPress={showModalConfirmMessagesDeletion}
         style={[styles.deleteButtonContainer, isDeleteButtonEnabled ? styles.enabledButton : styles.disabledButton]}
       >
         <SvgIcon name="trash" fill={theme.colors.blue} width={20} height={20} />
       </TouchableOpacity>
-      <Text fontFamily="EuclidCircularA-Medium" style={styles.selectedText}>
+      <Text testID="selecting-count" fontFamily="EuclidCircularA-Medium" style={styles.selectedText}>
         {t('general.selected', { count: selectedMessages.length })}
       </Text>
       <TouchableOpacity
+        testID="selecting-forward"
         disabled={!isForwardButtonEnabled}
         style={[styles.forwardButtonContainer, isForwardButtonEnabled ? styles.enabledButton : styles.disabledButton]}
         onPress={goToForwardMessages}

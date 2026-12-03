@@ -1,7 +1,7 @@
-import { ProofOfTrust, ServiceMainInfo } from '@src/components/common'
+import { ProofOfTrustCard } from '@src/components/common'
 import { useFetchServiceInfo } from '@src/hooks'
 import React, { useCallback } from 'react'
-import { StyleSheet } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import BaseConnectionDetails, { ConnectionDetailsProps } from './BaseConnectionDetails'
 
 const ConnectionDetailsForService = (props: ConnectionDetailsProps) => {
@@ -22,16 +22,15 @@ const ConnectionDetailsForService = (props: ConnectionDetailsProps) => {
       disabledSwipeDown={isFetchingInfo}
       mainInfo={
         serviceInfo ? (
-          <ServiceMainInfo
-            isFetchingInfo={isFetchingInfo}
-            serviceInfo={serviceInfo}
-            failedFetchInfo={failedFetchInfo}
-            containerStyle={styles.mainInfoContainer}
-          />
+          <View style={styles.mainInfoContainer}>
+            <ProofOfTrustCard
+              serviceInfo={serviceInfo}
+              isFetchingInfo={isFetchingInfo}
+              failedFetchInfo={failedFetchInfo}
+              onRetry={refreshServiceInfo}
+            />
+          </View>
         ) : null
-      }
-      footerInfo={
-        <ProofOfTrust serviceInfo={serviceInfo} isFetchingInfo={isFetchingInfo} failedFetchInfo={failedFetchInfo} />
       }
     />
   )
@@ -39,7 +38,7 @@ const ConnectionDetailsForService = (props: ConnectionDetailsProps) => {
 
 const styles = StyleSheet.create({
   mainInfoContainer: {
-    marginVertical: 20,
+    marginBottom: 20,
   },
 })
 

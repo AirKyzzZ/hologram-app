@@ -4,15 +4,14 @@ import { StackNavigationProp } from '@react-navigation/stack'
 import { ModalConfirmAction } from '@src/components'
 import { CredentialMainInformation, Text } from '@src/components/common'
 import { AgentActionType, useAgentActionQueue } from '@src/hooks/agent'
-import { AcceptCredentialOfferParameters, DeclineCredentialOfferParameters } from '@src/hooks/agent/actions/types'
+import { DeclineCredentialOfferParameters } from '@src/hooks/agent/actions/types'
 import { updateChatEntryMetadata } from '@src/hooks/agent/chat/services'
 import { useLocalRealm } from '@src/hooks/providers/RealmProvider'
 import { useTheme } from '@src/hooks/providers/ThemeProvider'
-import { VCOfferMetadata } from '@src/model'
+import { ServiceStatus, VCOfferMetadata } from '@src/model'
 import { MobileAgent } from '@src/services/agent'
 import { CredentialMainInfo, sanitizeString } from '@src/services/agent/display'
 import { toast } from '@src/utils/toast'
-import { TrustResolutionOutcome } from '@verana-labs/verre'
 import React, { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { View } from 'react-native'
@@ -49,7 +48,7 @@ const VCOfferChatView = ({ sender, associatedRecordId, metadata, agent, chatEntr
         id: metadata.issuerId ?? '',
         name: metadata.issuerName ?? sender?.name ?? '',
         logoUrl: metadata.issuerLogoUrl ?? sender?.avatar,
-        status: TrustResolutionOutcome.INVALID,
+        status: ServiceStatus.Unverified,
       },
     }),
     [metadata]
@@ -59,15 +58,6 @@ const VCOfferChatView = ({ sender, associatedRecordId, metadata, agent, chatEntr
     if (!realm) return
     const newMetadata = { ...metadata, credentialState: newCredentialState }
     updateChatEntryMetadata(realm, chatEntryId, newMetadata)
-  }
-
-  const accept = () => {
-    updateMetadata(DidCommCredentialState.RequestSent)
-    const parameters: AcceptCredentialOfferParameters = { credentialRecordId: associatedRecordId }
-    addAgentActionToQueue({
-      type: AgentActionType.AcceptCredentialOffer,
-      parameters,
-    })
   }
 
   const refuse = () => {
@@ -121,11 +111,17 @@ const VCOfferChatView = ({ sender, associatedRecordId, metadata, agent, chatEntr
     [DidCommCredentialState.OfferReceived]: (
       <View style={styles.buttonsContainer}>
         <OutlinedBlueButton
+          testID="chat-credential-offer-refuse"
           text={t('general.refuse')}
           onPress={displayModalRefuseConfirmation}
           style={[styles.refuseButton, { opacity }]}
         />
-        <BlueButton text={t('general.accept')} onPress={accept} style={[styles.acceptButton, { opacity }]} />
+        <BlueButton
+          testID="chat-credential-offer-accept"
+          text={t('general.accept')}
+          onPress={goToCredentialOffer}
+          style={[styles.acceptButton, { opacity }]}
+        />
       </View>
     ),
     [DidCommCredentialState.RequestSent]: (
@@ -140,7 +136,7 @@ const VCOfferChatView = ({ sender, associatedRecordId, metadata, agent, chatEntr
     [DidCommCredentialState.Done]: <State text={t('chat.credentialAdded')} />,
   }
   return (
-    <View style={styles.container}>
+    <View testID="chat-credential-offer" style={styles.container}>
       <ModalConfirmAction
         visible={showModalRefuseConfirmation}
         title={t('chat.confirmRefuseCredentialOffer')}
@@ -152,11 +148,12 @@ const VCOfferChatView = ({ sender, associatedRecordId, metadata, agent, chatEntr
         onCancel={hideModalRefuseConfirmation}
       />
       <Header theme={theme} title={t('credentialOffer.title')} leftIconName="id" />
-      <View style={styles.subContainer}>
+      <View testID={`chat-credential-offer-state-${credentialState}`} style={styles.subContainer}>
         <Text style={styles.title}>
           {t('chat.offeringCredential', { sender: metadata.issuerName ?? sender?.name })}
         </Text>
         <CredentialMainInformation
+          testID="chat-credential-offer-card"
           credentialMainInfo={credentialMainInfo}
           containerStyle={styles.credentialMainInfoContainer}
           onPress={chooseScreenToGo}

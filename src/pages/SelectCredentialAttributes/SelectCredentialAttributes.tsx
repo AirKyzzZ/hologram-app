@@ -5,7 +5,7 @@ import { NavigationStackParams } from '@src/components/Navigation/NavigationProp
 import { useNetwork, usePresentCredential } from '@src/hooks'
 import { useCredentials } from '@src/hooks/agent'
 import { useTheme } from '@src/hooks/providers/ThemeProvider'
-import { getCredentialAttributes } from '@src/services/agent/display'
+import { getCredentialAttributes, getCredentialMainInfo } from '@src/services/agent/display'
 import { formatCredentialSubject } from '@src/services/agent/formatCredentialSubject'
 import { toast } from '@src/utils/toast'
 import React, { useCallback, useMemo, useState } from 'react'
@@ -28,6 +28,7 @@ const SelectCredentialAttributes = ({ navigation, route }: Props) => {
   const [attributesToPresent, setAttributesToPresent] = useState<string[]>([])
   const [areAllSelected, setAreAllSelected] = useState(false)
   const credentialAttributes = credentialRecord ? getCredentialAttributes(credentialRecord) : undefined
+  const schemaName = credentialRecord ? getCredentialMainInfo(credentialRecord).schemaName : undefined
   const attributesSections = credentialAttributes ? formatCredentialSubject({ subject: credentialAttributes }) : []
   const allAttributes = useMemo(() => {
     return attributesSections.flatMap((section) => section.rows.map(({ key }) => key))
@@ -74,7 +75,7 @@ const SelectCredentialAttributes = ({ navigation, route }: Props) => {
       <ScrollView showsVerticalScrollIndicator={false}>
         <View style={styles.subContainer}>
           <Text style={styles.title}>{t('credential.selectAttributes')}</Text>
-          <Text style={styles.selectAllText} onPress={handleSelectAll}>
+          <Text testID="present-select-all" style={styles.selectAllText} onPress={handleSelectAll}>
             {areAllSelected ? t('credential.unselectAll') : t('credential.selectAll')}
           </Text>
           <FlatList
@@ -83,7 +84,7 @@ const SelectCredentialAttributes = ({ navigation, route }: Props) => {
               return (
                 <View key={`${section.title}-${index}`}>
                   <Text style={styles.attributesSectionTitle} fontFamily="EuclidCircularA-SemiBold">
-                    {section.title ?? t('credentialOffer.claims')}
+                    {section.title ?? (schemaName || t('credentialOffer.claims'))}
                   </Text>
                   <FlatList
                     data={section.rows}
@@ -110,6 +111,7 @@ const SelectCredentialAttributes = ({ navigation, route }: Props) => {
           {!presentDirectly && (
             <MainButton
               disabled={!attributesToPresent.length}
+              testID="present-create-qr"
               text={t('credential.createQRCode')}
               onPress={generateQR}
               style={[
@@ -121,6 +123,7 @@ const SelectCredentialAttributes = ({ navigation, route }: Props) => {
           )}
           <MainButton
             disabled={!attributesToPresent.length}
+            testID="present-submit"
             text={presentDirectly ? t('general.present') : t('credential.presentToConnection')}
             onPress={onPresent}
             style={[attributesToPresent.length ? styles.presentEnabled : styles.presentDisabled]}

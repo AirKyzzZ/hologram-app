@@ -18,6 +18,9 @@ import { MediatorConnectedEvent, MediatorDisconnectedEvent, MediatorEventTypes }
 interface MobileOutboundWs {
   ws: WebSocket
   opened: boolean
+  openedAt?: number
+  // Resolves when the socket is open; rejects when the handshake fails
+  opening: Promise<void>
   shallKeepOpened: boolean
   lastActivity: Date
   connectionIds: Set<string>
@@ -49,16 +52,23 @@ export class MobileWsOutboundTransport implements DidCommOutboundTransport {
     return record ? record[1].opened : false
   }
 
-  public closeSocketByConnectionId(connectionId: string) {
-    for (const [, item] of this.transportTable) {
+  public socketOpenedAt(connectionId: string): number | undefined {
+    return [...this.transportTable.values()].find((item) => item.connectionIds.has(connectionId))?.openedAt
+  }
+
+  public closeSocketByConnectionId(connectionId: string): boolean {
+    let closed = false
+    for (const [socketId, item] of this.transportTable) {
       if (item.connectionIds.has(connectionId)) {
+        this.transportTable.delete(socketId)
+        this.emitSocketClosed(socketId, item, connectionId)
         item.ws.removeEventListener('message', this.handleMessageEvent)
         item.ws.close()
-        this.logger.debug(`Socket closed for connectionId '${connectionId}'`)
-        return true
+        this.logger.info(`Socket closed for connectionId '${connectionId}'`)
+        closed = true
       }
     }
-    return false
+    return closed
   }
 
   public async start(agentContext: AgentContext): Promise<void> {
@@ -182,7 +192,15 @@ export class MobileWsOutboundTransport implements DidCommOutboundTransport {
       }
     }
 
+    // A second message can arrive while the socket still connects. Wait for it instead of failing,
+    // because a failure makes the agent fall back to HTTPS for this message.
+    if (socket.ws.readyState === this.WebSocketClass.CONNECTING) {
+      this.logger.debug(`WebSocket to ${socketId} is still connecting, waiting for it`)
+      await socket.opening
+    }
+
     if (socket.ws.readyState !== this.WebSocketClass.OPEN) {
+      this.logger.debug(`WebSocket to ${socketId} is not open (readyState ${socket.ws.readyState})`)
       throw new CredoError('Socket is not open.')
     }
 
@@ -227,11 +245,30 @@ export class MobileWsOutboundTransport implements DidCommOutboundTransport {
 
       if (connectionId) connectionIds.add(connectionId)
 
-      const socket = { ws, connectionIds, opened: false, shallKeepOpened: false, lastActivity: new Date() }
+      let setOpened: () => void = () => {}
+      let setFailed: (error: unknown) => void = () => {}
+      const opening = new Promise<void>((resolveOpening, rejectOpening) => {
+        setOpened = resolveOpening
+        setFailed = rejectOpening
+      })
+      // A waiter that never awaits must not produce an unhandled rejection
+      opening.catch(() => {})
+
+      const socket: MobileOutboundWs = {
+        ws,
+        connectionIds,
+        opened: false,
+        opening,
+        shallKeepOpened: false,
+        lastActivity: new Date(),
+      }
+      const createdAt = Date.now()
       this.transportTable.set(socketId, socket)
       ws.onopen = () => {
-        this.logger.debug(`Successfully connected to WebSocket ${endpoint}`)
+        this.logger.debug(`Successfully connected to WebSocket ${endpoint} in ${Date.now() - createdAt} ms`)
         socket.opened = true
+        socket.openedAt = Date.now()
+        setOpened()
 
         resolve(socket)
 
@@ -265,59 +302,65 @@ export class MobileWsOutboundTransport implements DidCommOutboundTransport {
       ws.onmessage = (event) => this.handleMessageEvent(event)
 
       ws.onerror = (error) => {
-        this.logger.debug(`WebSocket error for ${endpoint}`, {
-          error,
-        })
+        // React Native gives the cause of the failure in the close event that follows
+        this.logger.debug(`WebSocket error for ${endpoint}`, { message: error?.message })
+        setFailed(error)
         reject(error)
       }
 
-      ws.onclose = async () => {
-        this.logger.debug(`WebSocket closing to ${endpoint}`)
-
-        const record = this.transportTable.get(socketId)
-        const connections = record?.connectionIds
-        if (connections && record?.connectionIds && record?.opened) {
-          for (const item of connections) {
-            this.eventEmitter.emit<DidCommOutboundWebSocketClosedEvent>(this.agentContext, {
-              type: DidCommTransportEventTypes.DidCommOutboundWebSocketClosedEvent,
-              payload: {
-                socketId,
-                connectionId: item,
-              },
-            })
-
-            if (this.defaultMediatorConnection?.id === item) {
-              this.eventEmitter.emit<MediatorDisconnectedEvent>(this.agentContext, {
-                type: MediatorEventTypes.MediatorDisconnected,
-                payload: {
-                  mediatorId: this.defaultMediatorConnection.mediatorId,
-                  connectionId: item,
-                },
-              })
-            }
-          }
-        } else {
-          this.eventEmitter.emit<DidCommOutboundWebSocketClosedEvent>(this.agentContext, {
-            type: DidCommTransportEventTypes.DidCommOutboundWebSocketClosedEvent,
-            payload: {
-              socketId,
-              connectionId,
-            },
-          })
-          if (connectionId && record?.opened) {
-            if (this.defaultMediatorConnection?.id === connectionId) {
-              this.eventEmitter.emit<MediatorDisconnectedEvent>(this.agentContext, {
-                type: MediatorEventTypes.MediatorDisconnected,
-                payload: {
-                  mediatorId: this.defaultMediatorConnection.mediatorId,
-                  connectionId: connectionId,
-                },
-              })
-            }
-          }
+      ws.onclose = async (event) => {
+        // Code 1006 is an abnormal closure: the handshake failed or the remote side dropped the socket
+        const closeDetails = {
+          code: event?.code,
+          reason: event?.reason,
+          opened: socket.opened,
+          lifetimeMs: Date.now() - createdAt,
         }
+        if (this.mediatorEndpoints.includes(endpoint)) {
+          this.logger.warn(`Mediator WebSocket closing to ${endpoint}`, closeDetails)
+        } else {
+          this.logger.debug(`WebSocket closing to ${endpoint}`, closeDetails)
+        }
+        if (!socket.opened) setFailed(new CredoError(`WebSocket to ${endpoint} closed before it opened`))
+
+        // closeSocketByConnectionId already forgot this socket and emitted closed, or a newer socket replaced it
+        if (this.transportTable.get(socketId)?.ws !== ws) return
         this.transportTable.delete(socketId)
+        this.emitSocketClosed(socketId, socket, connectionId)
       }
     })
+  }
+
+  private emitSocketClosed(socketId: string, socket: MobileOutboundWs, connectionId?: string): void {
+    if (!socket.opened) {
+      this.eventEmitter.emit<DidCommOutboundWebSocketClosedEvent>(this.agentContext, {
+        type: DidCommTransportEventTypes.DidCommOutboundWebSocketClosedEvent,
+        payload: {
+          socketId,
+          connectionId,
+        },
+      })
+      return
+    }
+
+    for (const item of socket.connectionIds) {
+      this.eventEmitter.emit<DidCommOutboundWebSocketClosedEvent>(this.agentContext, {
+        type: DidCommTransportEventTypes.DidCommOutboundWebSocketClosedEvent,
+        payload: {
+          socketId,
+          connectionId: item,
+        },
+      })
+
+      if (this.defaultMediatorConnection?.id === item) {
+        this.eventEmitter.emit<MediatorDisconnectedEvent>(this.agentContext, {
+          type: MediatorEventTypes.MediatorDisconnected,
+          payload: {
+            mediatorId: this.defaultMediatorConnection.mediatorId,
+            connectionId: item,
+          },
+        })
+      }
+    }
   }
 }

@@ -1,0 +1,54 @@
+appId: io.twentysixty.mobileagent.dev
+tags: [local]
+---
+- runFlow: ../subflows/signup-both.yaml
+- runFlow: ../subflows/connect-peers.yaml
+
+- tapOn: { id: "chats-new" }
+- extendedWaitUntil:
+    visible: { id: "connection-row-.*" }
+    timeout: 15000
+- tapOn: { id: "connection-row-.*" }
+- extendedWaitUntil:
+    visible: { id: "composer-input" }
+    timeout: 15000
+- assertVisible:
+    text: "Bob"
+    id: "chat-header-name"
+- tapOn: { id: "composer-input" }
+- inputText: "new chat from Alice"
+- tapOn: { id: "composer-send" }
+- extendedWaitUntil:
+    visible: "new chat from Alice"
+    timeout: 15000
+
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.st
+- runFlow:
+    when:
+      notVisible: { id: "composer-input" }
+    commands:
+      - tapOn: "Alice"
+- extendedWaitUntil:
+    visible: "new chat from Alice"
+    timeout: 60000
+
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.dev
+- tapOn: { id: "chat-back" }
+- tapOn: "Cancel"
+- tapOn: { id: "settings-tab" }
+- tapOn: { id: "settings-connections" }
+- extendedWaitUntil:
+    visible: { id: "connection-row-.*" }
+    timeout: 15000
+- assertVisible: "Bob *"
+- tapOn: { id: "connection-row-.*" }
+- extendedWaitUntil:
+    visible: { id: "connection-details-block" }
+    timeout: 15000
+- takeScreenshot: l18-a-connection-details

@@ -1,12 +1,14 @@
-import { DidCommUserProfileData } from '@2060.io/credo-ts-didcomm-user-profile'
 import { DidCommMediatorPickupStrategy } from '@credo-ts/didcomm'
+import { DidCommUserProfileData } from '@credo-ts/didcomm-user-profile'
 import { CommonActions, useNavigation } from '@react-navigation/native'
 import { useMobileAgent, useUserProfile } from '@src/hooks/agent'
+import { ServiceStatus } from '@src/model'
 import { isRegistered } from '@src/services/agent'
 import { saveInCacheServiceInfo } from '@src/services/agent/cache'
 import RealmSingleton from '@src/services/RealmSingleton'
 import { getServiceInfo } from '@src/services/trustResolution'
 import { log, logError } from '@src/utils'
+import { MEDIATOR_CONNECTION_ALIAS } from '@src/utils/connectionUtils'
 import { useCallback, useState } from 'react'
 import Config from 'react-native-config'
 import { updateThreadFromServiceInfo } from './agent/chat/services'
@@ -30,7 +32,7 @@ export const useSignUp = () => {
     let { connectionRecord: mediatorConnection } = await agent.didcomm.oob.receiveImplicitInvitation({
       label: Config.APP_NAME || 'Hologram',
       did: mediatorPublicDid,
-      alias: 'Mediator',
+      alias: MEDIATOR_CONNECTION_ALIAS,
       autoAcceptConnection: true,
     })
     if (!mediatorConnection) throw new Error('Agency connection not created')
@@ -80,8 +82,8 @@ export const useSignUp = () => {
     if (!agent) return
     try {
       const did = defaultServicePublicDid
-      const serviceInfoResponse = await getServiceInfo({ agent, did })
-      if (serviceInfoResponse) {
+      const serviceInfoResponse = await getServiceInfo({ did, agent })
+      if (serviceInfoResponse.status === ServiceStatus.Trusted && serviceInfoResponse.name) {
         await saveInCacheServiceInfo(did, agent.context, serviceInfoResponse)
         const realmInstance = RealmSingleton.instance
         const realm = realmInstance.getRealm()

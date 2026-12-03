@@ -46,7 +46,7 @@ tags: [local]
 - extendedWaitUntil:
     visible: { id: "connection-row-.*" }
     timeout: 15000
-- assertVisible: "Bob"
+- assertVisible: "Bob *"
 - tapOn: { id: "connection-row-.*" }
 - extendedWaitUntil:
     visible: { id: "connection-details-block" }

@@ -95,10 +95,19 @@ tags: [local]
 - assertNotVisible: "second from Bob"
 - assertVisible: "info from Alice"
 - takeScreenshot: l19-a-deleted
+- tapOn: { id: "composer-input" }
+- inputText: "sent after delete"
+- tapOn: { id: "composer-send" }
+- extendedWaitUntil:
+    visible: "sent after delete"
+    timeout: 15000
 
 - runFlow:
     file: ../subflows/switch-app.yaml
     env:
       APP_ID: io.twentysixty.mobileagent.st
+- extendedWaitUntil:
+    visible: "sent after delete"
+    timeout: 60000
 - assertVisible: "first from Bob"
 - assertVisible: "second from Bob"

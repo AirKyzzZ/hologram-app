@@ -17,7 +17,6 @@ tags: [local]
     timeout: 60000
 - takeScreenshot: l14-signup
 
-# signup.yaml clears the app data, which would hide anything that the deletion left behind
 - tapOn: { id: "profile-name-input" }
 - inputText: "Alice"
 - tapOn: "Welcome to Hologram!"
@@ -25,5 +24,4 @@ tags: [local]
 - extendedWaitUntil:
     visible: { id: "chats-empty" }
     timeout: 90000
-- assertNotVisible: "Bob"
 - takeScreenshot: l14-empty

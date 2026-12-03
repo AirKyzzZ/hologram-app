@@ -83,7 +83,6 @@ const Settings = ({ navigation }: Props) => {
       await deleteDir(walletDirectoryPath)
       await deleteAllKeys()
       await removeStorageData(USER_INVITATION_OUT_OF_BAND_RECORD_ID)
-      closeRealm()
       AgentSingleton.instance.setAppIsSubscribedChatToEvents(false)
       AgentSingleton.instance.setIsAppSubscribedToConnectionEvents(false)
       AgentActionQueueSingleton.instance.reset()

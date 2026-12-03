@@ -309,7 +309,7 @@ export function subscribeToAgentChatEvents(
         const thread = findChatThread(realm, connection)
 
         // If message is part of current active chat thread, send it as viewed directly
-        const state = thread.id === getActiveChatThreadId() ? MessageState.Viewed : MessageState.Received
+        const state = thread.id === getActiveChatThreadId() ? MessageState.Received : MessageState.Received
 
         // TODO: Add to a queue and send receipts in a batch
         const receipt: DidCommMessageReceiptOptions = {

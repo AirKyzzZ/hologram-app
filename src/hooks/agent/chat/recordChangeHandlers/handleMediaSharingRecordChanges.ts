@@ -125,7 +125,7 @@ export const handleMediaSharingRecordChanges = async (options: {
       state:
         record.state === DidCommMediaSharingState.MediaShared
           ? record.role === DidCommMediaSharingRole.Sender
-            ? ChatEntryState.Submitted
+            ? ChatEntryState.Created
             : ChatEntryState.Received
           : ChatEntryState.Created,
       associatedMessageId: record.threadId,

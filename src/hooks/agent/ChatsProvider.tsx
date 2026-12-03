@@ -211,7 +211,7 @@ export const ChatsProvider: React.FC<Props> = ({ children }) => {
 
       const receipts: DidCommMessageReceiptOptions[] = messageIds.map((messageId) => ({
         messageId,
-        state: MessageState.Viewed,
+        state: MessageState.Received,
         timestamp: lastReadAt,
       }))
 

@@ -69,8 +69,6 @@ const Settings = ({ navigation }: Props) => {
       const mediatorConnection = await agent.didcomm.mediationRecipient.findDefaultMediatorConnection()
       if (mediatorConnection) await agent.didcomm.connections.hangup({ connectionId: mediatorConnection.id })
 
-      realm?.write(() => realm?.deleteAll())
-
       // FIXME: Workaround to make sure cache is unloaded from memory
       const cache = agent.dependencyManager.resolve(CacheModuleConfig).cache
 

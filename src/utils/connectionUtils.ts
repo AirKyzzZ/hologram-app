@@ -86,14 +86,8 @@ export const setLastTimeProfileReceived = async (connection: DidCommConnectionRe
 
 // Credo sets the `abandoned` state when one party hangs up. Records from older versions keep the
 // `completed` state. An exchange that fails also gets the `abandoned` state, but has no previous DIDs.
-export const isTerminated = (connection: DidCommConnectionRecord) => {
-  if (connection.theirDid !== undefined && connection.did !== undefined) return false
-  if (connection.isReady) return true
-  return (
-    connection.state === DidCommDidExchangeState.Abandoned &&
-    (connection.previousDids.length > 0 || connection.previousTheirDids.length > 0)
-  )
-}
+export const isTerminated = (connection: DidCommConnectionRecord) =>
+  connection.isReady && (connection.theirDid === undefined || connection.did === undefined)
 
 export const supportsMessageReceipts = (connection: DidCommConnectionRecord) =>
   connection.metadata.get('features-protocol')?.[DidCommMessageReceiptsMessage.type.protocolUri] !== undefined
@@ -218,7 +212,6 @@ const updateConnectionMediationKeylist = async (
 
 export const blockConnection = async (agent: MobileAgent, record: DidCommConnectionRecord) => {
   if (!isBlocked(record)) {
-    await updateConnectionMediationKeylist(agent, record, DidCommKeylistUpdateAction.remove)
     record.setTag('blocked', true)
     await agent.dependencyManager.resolve(DidCommConnectionService).update(agent.context, record)
   }

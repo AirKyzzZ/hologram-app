@@ -1,11 +1,8 @@
 appId: io.twentysixty.mobileagent.dev
 tags: [local]
 ---
-- runFlow:
-    file: ../subflows/signup.yaml
-    env:
-      APP_ID: io.twentysixty.mobileagent.dev
-      NAME: Alice
+- runFlow: ../subflows/signup-both.yaml
+- runFlow: ../subflows/connect-peers.yaml
 
 - tapOn: { id: "settings-tab" }
 - scrollUntilVisible:
@@ -19,3 +16,14 @@ tags: [local]
     visible: { id: "profile-name-input" }
     timeout: 60000
 - takeScreenshot: l14-signup
+
+# signup.yaml clears the app data, which would hide anything that the deletion left behind
+- tapOn: { id: "profile-name-input" }
+- inputText: "Alice"
+- tapOn: "Welcome to Hologram!"
+- tapOn: { id: "signup-get-started" }
+- extendedWaitUntil:
+    visible: { id: "chats-empty" }
+    timeout: 90000
+- assertNotVisible: "Bob"
+- takeScreenshot: l14-empty

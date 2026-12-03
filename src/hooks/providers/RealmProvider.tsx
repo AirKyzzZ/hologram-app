@@ -3,6 +3,7 @@ import { UploadTask } from '@src/model'
 import { createAndStoreEncryptedKey, KeyChainService } from '@src/services/keys'
 import RealmSingleton from '@src/services/RealmSingleton'
 import { logError } from '@src/utils'
+import { deleteFile } from '@src/utils/RNFS'
 import { getRealmConfig } from '@src/utils/realm'
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react'
 import Realm from 'realm'
@@ -75,6 +76,8 @@ export const RealmProvider: React.FC<React.PropsWithChildren<Props>> = ({ childr
 
   const closeRealm = useCallback(async () => {
     if (realm) {
+      const { path } = realm
+      await deleteFile(path)
       realmInstance.current.closeRealm()
       setRealm(undefined)
     }

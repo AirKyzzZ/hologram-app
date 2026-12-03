@@ -11,7 +11,7 @@ import { useLocalRealm } from '@src/hooks/providers/RealmProvider'
 import { useTheme } from '@src/hooks/providers/ThemeProvider'
 import { AgentActionQueueSingleton } from '@src/services/AgentActionQueueSingleton'
 import { AgentSingleton } from '@src/services/AgentSingleton'
-import { deleteEncryptedKey, KeyChainService } from '@src/services/keys'
+import { deleteAllKeys } from '@src/services/keys'
 import { removeStorageData, USER_INVITATION_OUT_OF_BAND_RECORD_ID } from '@src/services/localStorage'
 import { dataUrl, logError } from '@src/utils'
 import { deleteDir, walletDirectoryPath } from '@src/utils/RNFS'
@@ -81,7 +81,7 @@ const Settings = ({ navigation }: Props) => {
       // Delete store and wallet directory
       await agent.modules.askar.deleteStore()
       await deleteDir(walletDirectoryPath)
-      await deleteEncryptedKey(KeyChainService.AfjWallet)
+      await deleteAllKeys()
       await removeStorageData(USER_INVITATION_OUT_OF_BAND_RECORD_ID)
       closeRealm()
       AgentSingleton.instance.setAppIsSubscribedChatToEvents(false)

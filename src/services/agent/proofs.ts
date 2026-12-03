@@ -1,12 +1,8 @@
-import {
-  AnonCredsDidCommProofFormat,
-  AnonCredsPresentationPreviewAttribute,
-  AnonCredsSelectedCredentials,
-  LegacyIndyDidCommProofFormat,
-} from '@credo-ts/anoncreds'
+import { AnonCredsSelectedCredentials } from '@credo-ts/anoncreds'
+import { AnonCredsDidCommProofFormat, AnonCredsPresentationPreviewAttribute } from '@credo-ts/anoncreds/didcomm'
 import { DidCommMessage, DidCommProofExchangeRecord, DidCommProofFormatPayload } from '@credo-ts/didcomm'
+import { ServiceStatus } from '@src/model'
 import { logError } from '@src/utils'
-import { TrustResolutionOutcome } from '@verana-labs/verre'
 import { getServiceInfo } from '../trustResolution'
 import { CredentialMainInfo, sanitizeString } from './display'
 import { MobileAgent } from './MobileAgent'
@@ -32,7 +28,7 @@ export async function presentProof(options: PresentProofOptions) {
     proofFormats: { anoncreds: { filterByNonRevocationRequirements: true } },
   })
 
-  let anoncreds: AnonCredsSelectedCredentials | undefined, indy: AnonCredsSelectedCredentials | undefined
+  let anoncreds: AnonCredsSelectedCredentials | undefined
 
   const metadata: DidCommPresentationDisplayMetadata = { credentials: [] }
 
@@ -64,38 +60,10 @@ export async function presentProof(options: PresentProofOptions) {
         break
       }
     }
-
-    for (const attributeName in proofFormats.indy?.attributes) {
-      if (attributeName === referent) {
-        if (!indy) indy = { attributes: {}, predicates: {}, selfAttestedAttributes: {} }
-        // @ts-expect-error Ignoring TS errors as we have just defined the object
-        indy.attributes[attributeName] = proofFormats.indy.attributes[attributeName].find(
-          (item) => item.credentialId === credentialId
-        )
-        metadata.credentials.push({ type: 'indy', credentialId })
-        break
-      }
-    }
-
-    for (const predicateName in proofFormats.indy?.predicates) {
-      if (predicateName === referent) {
-        if (!indy) indy = { attributes: {}, predicates: {}, selfAttestedAttributes: {} }
-        // @ts-expect-error Ignoring TS errors as we have just defined the object
-        indy.predicates[predicateName] = proofFormats.indy.predicates[predicateName].find(
-          (item) => item.credentialId === credentialId
-        )
-        metadata.credentials.push({ type: 'indy', credentialId })
-        break
-      }
-    }
   }
 
-  const proofFormatPayload: DidCommProofFormatPayload<
-    (LegacyIndyDidCommProofFormat | AnonCredsDidCommProofFormat)[],
-    'acceptRequest'
-  > = {}
+  const proofFormatPayload: DidCommProofFormatPayload<[AnonCredsDidCommProofFormat], 'acceptRequest'> = {}
   if (anoncreds) proofFormatPayload.anoncreds = anoncreds
-  if (indy) proofFormatPayload.indy = indy
 
   // Update record metadata
   const proofRecord = await agent.didcomm.proofs.getById(proofRecordId)
@@ -144,12 +112,11 @@ export const proposalGetCredentialInfo = async (options: { agent: MobileAgent; p
         const credentialDefinitionId = firstAttribute.restrictions[0].cred_def_id
 
         if (credentialDefinitionId) {
-          const serviceInfo = await getServiceInfo({
-            agent: agent,
-            did: credentialDefinitionId,
-          })
           const credentialDefinition = (await agent.modules.anoncreds.getCredentialDefinition(credentialDefinitionId))
             .credentialDefinition
+          const serviceInfo = credentialDefinition?.issuerId
+            ? await getServiceInfo({ did: credentialDefinition.issuerId, agent })
+            : undefined
           const schemaId = credentialDefinition?.schemaId
           const schemaName = schemaId ? ((await agent.modules.anoncreds.getSchema(schemaId)).schema?.name ?? '') : ''
           credentialMainInfo = {
@@ -158,9 +125,9 @@ export const proposalGetCredentialInfo = async (options: { agent: MobileAgent; p
             schemaName: sanitizeString(schemaName),
             issuer: {
               id: credentialDefinition?.issuerId ?? '',
-              name: serviceInfo?.name ?? credentialDefinitionId,
+              name: serviceInfo?.name || credentialDefinitionId,
               logoUrl: serviceInfo?.logoUrl,
-              status: serviceInfo?.status ?? TrustResolutionOutcome.INVALID,
+              status: serviceInfo?.status ?? ServiceStatus.Unverified,
             },
           }
         }

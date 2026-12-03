@@ -1,0 +1,56 @@
+appId: io.twentysixty.mobileagent.dev
+tags: [local]
+---
+- runFlow: ../subflows/signup-both.yaml
+- runFlow: ../subflows/connect-peers.yaml
+
+- tapOn: "Bob"
+- runFlow:
+    file: ../subflows/wait-peer-features.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.dev
+      PEER_APP_ID: io.twentysixty.mobileagent.st
+- extendedWaitUntil:
+    visible: { id: "composer-mic" }
+    timeout: 30000
+
+# A long press lasts 3 s, and the note must outlast a slow tap on Play, so a swipe holds the mic for 10 s
+- swipe:
+    start: 90%, 94%
+    end: 90%, 93%
+    duration: 10000
+- extendedWaitUntil:
+    visible: { id: "chat-voice-note" }
+    timeout: 60000
+- extendedWaitUntil:
+    notVisible: { id: "message-state-created" }
+    timeout: 120000
+- extendedWaitUntil:
+    visible: { id: "message-state-(submitted|received|viewed)" }
+    timeout: 30000
+- assertNotVisible: "Recorded audio is too short.*"
+- takeScreenshot: l07-a-sent
+
+- runFlow:
+    file: ../subflows/switch-app.yaml
+    env:
+      APP_ID: io.twentysixty.mobileagent.st
+- extendedWaitUntil:
+    visible: { id: "chat-voice-note-(download|play)" }
+    timeout: 120000
+- runFlow:
+    when:
+      visible: { id: "chat-voice-note-download" }
+    commands:
+      - tapOn: { id: "chat-voice-note-download" }
+- extendedWaitUntil:
+    visible: { id: "chat-voice-note-play" }
+    timeout: 60000
+# The waveform animates during playback, so a default tap waits for the whole note before it returns
+- tapOn:
+    id: "chat-voice-note-play"
+    waitToSettleTimeoutMs: 500
+- extendedWaitUntil:
+    visible: { id: "chat-voice-note-pause" }
+    timeout: 10000
+- takeScreenshot: l07-b-received

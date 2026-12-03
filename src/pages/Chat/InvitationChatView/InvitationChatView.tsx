@@ -1,23 +1,22 @@
+import { DidCommModuleConfig } from '@credo-ts/didcomm'
 import { StackActions, useNavigation } from '@react-navigation/native'
 import defaultAvatar from '@src/assets/images/defaultUser.png'
 import { ConnectionRefusedByAge, SvgIcon, Text, VerifiedIcon } from '@src/components/common'
 import Avatar from '@src/components/common/Avatar/Avatar'
 import { useFetchServiceInfo } from '@src/hooks'
 import { useChats, useChatThreadById, useUserProfile } from '@src/hooks/agent'
-import { AgentActionType } from '@src/hooks/agent/actions/AgentAction'
+import { updateChatEntry } from '@src/hooks/agent/chat/services'
+import { useLocalRealm } from '@src/hooks/providers/RealmProvider'
 import { useTheme } from '@src/hooks/providers/ThemeProvider'
 import { useValidateKidAgeRestrictions } from '@src/hooks/useValidateKidAgeRestrictions'
-import { ChatEntryRole, InvitationMetadata } from '@src/model'
+import { ChatEntryRole, ChatEntryState, InvitationMetadata, ServiceStatus } from '@src/model'
 import { InvitationState } from '@src/model/InvitationState'
-import { AgentActionQueueSingleton } from '@src/services/AgentActionQueueSingleton'
+import { processImplicitInvitation } from '@src/services/agent'
 import { MobileAgent } from '@src/services/agent/MobileAgent'
-import { acceptInvitation } from '@src/services/agent/oob'
-import { logError } from '@src/utils'
 import { toast } from '@src/utils/toast'
-import { TrustResolutionOutcome } from '@verana-labs/verre'
-import React, { memo, useMemo, useTransition } from 'react'
+import React, { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ActivityIndicator, Image, TouchableOpacity, View } from 'react-native'
+import { Image, TouchableOpacity, View } from 'react-native'
 import { BlueButton, Header } from '../components'
 import getStyles from './styles'
 
@@ -26,12 +25,13 @@ interface Props {
   metadata: InvitationMetadata
   role: ChatEntryRole
   agent?: MobileAgent
+  chatEntryId: string
 }
 const isService = (did?: string) => did !== undefined && !did.startsWith('did:peer')
 
-const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, agent }: Props) => {
-  const [isAcceptingInvitation, startAcceptInvitationTransition] = useTransition()
-  const { activeChatThreadId, findOrCreateThread } = useChats()
+const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, agent, chatEntryId }: Props) => {
+  const { realm } = useLocalRealm()
+  const { activeChatThreadId } = useChats()
   const chatThread = useChatThreadById(activeChatThreadId ?? '')
   const { userProfileData } = useUserProfile()
   const theme = useTheme()
@@ -42,43 +42,15 @@ const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, a
   const defaultUserImg = Image.resolveAssetSource(defaultAvatar).uri
   const { imageUrl, label, did, state } = metadata
   const invitationType = t(isService(did) ? 'chat.invitationRequestService' : 'chat.invitationRequestSubConnection')
-  const { serviceInfo } = useFetchServiceInfo({ did })
+  const { serviceInfo } = useFetchServiceInfo({ did, alwaysFetch: true })
   const minimumAgeRequired = serviceInfo?.minimumAgeRequired ?? 0
-  const serviceStatus = serviceInfo?.status ?? TrustResolutionOutcome.INVALID
+  const serviceStatus = serviceInfo?.status ?? ServiceStatus.Resolving
   const { kidAge, ageRestricted } = useValidateKidAgeRestrictions({ minimumAgeRequired, serviceStatus })
 
   const goToInvitation = async () => {
     const outOfBandRecord = await agent?.didcomm.oob.findById(outOfBandId)
     if (outOfBandRecord) navigation.dispatch(StackActions.push('ConnectionInvitation', { outOfBandRecord }))
   }
-  const onAccept = async () => {
-    if (!agent) return
-    startAcceptInvitationTransition(async () => {
-      try {
-        const { connectionRecord } = await acceptInvitation(agent.context, {
-          outOfBandId,
-          label: userProfileData?.displayName,
-        })
-        if (connectionRecord?.didcommVersion === 'v2') {
-          AgentActionQueueSingleton.instance.addJob({
-            type: AgentActionType.SendTrustPing,
-            parameters: { connectionId: connectionRecord.id },
-          })
-        }
-        const chatThreadId = findOrCreateThread({ connection: connectionRecord! }).id
-        navigation.dispatch(
-          StackActions.replace('ChatStack', {
-            screen: 'Chat',
-            params: { chatThreadId },
-          })
-        )
-      } catch (error) {
-        logError('Error accepting invitation', error)
-        toast({ type: 'error', message: `${error}` })
-      }
-    })
-  }
-
   const goToExistingConnection = async () => {
     if (!agent) return
     const [connection] = await agent.didcomm.connections.findAllByOutOfBandId(outOfBandId)
@@ -89,13 +61,48 @@ const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, a
     }
   }
 
+  // An unsupported invitation has no out-of-band record. When the agent supports a DIDComm version of the
+  // service (a later build, or a changed configuration), the same entry lets the user connect.
+  const agentVersions: string[] = agent?.context.dependencyManager.resolve(DidCommModuleConfig).didcommVersions ?? []
+  const isNowSupported =
+    state === InvitationState.Unsupported &&
+    (metadata.didcommVersions?.split(',') ?? []).some((version) => agentVersions.includes(version))
+  const [isConnecting, setIsConnecting] = useState(false)
+
+  const connectToUnsupported = async () => {
+    if (!agent || !realm || isConnecting) return
+    setIsConnecting(true)
+    try {
+      const result = await processImplicitInvitation(agent, did, label)
+      if (!result.success) {
+        toast({ type: 'error', message: result.error })
+        return
+      }
+      updateChatEntry(realm, {
+        recordId: chatEntryId,
+        state: ChatEntryState.Viewed,
+        associatedRecordId: result.recordId,
+        metadata: {
+          ...metadata,
+          state: result.existingConnectionId ? InvitationState.AlreadyConnected : InvitationState.Received,
+        },
+      })
+      if (result.existingConnectionId) return
+      const outOfBandRecord = await agent.didcomm.oob.findById(result.recordId)
+      if (outOfBandRecord) navigation.dispatch(StackActions.push('ConnectionInvitation', { outOfBandRecord }))
+    } finally {
+      setIsConnecting(false)
+    }
+  }
+
   const footer: Partial<Record<InvitationState, React.ReactElement>> = {
     [InvitationState.Received]: (
       <>
         <BlueButton
+          testID="chat-invitation-connect"
           disabled={ageRestricted}
           text={t('general.connect')}
-          onPress={onAccept}
+          onPress={goToInvitation}
           style={ageRestricted ? styles.acceptWithAgeRestricted : styles.acceptWithoutAgeRestricted}
         />
         {ageRestricted && (
@@ -108,7 +115,7 @@ const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, a
       </>
     ),
     [InvitationState.Accepted]: (
-      <View style={styles.acceptedContainer}>
+      <View testID="chat-invitation-accepted" style={styles.acceptedContainer}>
         <Text fontFamily="EuclidCircularA-Bold" style={styles.acceptedText}>
           {t('chat.acceptedInvitation')}
         </Text>
@@ -116,17 +123,32 @@ const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, a
     ),
     [InvitationState.AlreadyConnected]: (
       <BlueButton
+        testID="chat-invitation-already-connected"
         text={t('chat.alreadyConnected')}
         style={styles.acceptWithAgeRestricted}
         onPress={goToExistingConnection}
       />
     ),
+    [InvitationState.Unsupported]: isNowSupported ? (
+      <BlueButton
+        testID="chat-invitation-connect"
+        disabled={ageRestricted || isConnecting}
+        text={t('general.connect')}
+        onPress={connectToUnsupported}
+        style={ageRestricted ? styles.acceptWithAgeRestricted : styles.acceptWithoutAgeRestricted}
+      />
+    ) : (
+      <View testID="chat-invitation-unsupported" style={styles.unsupportedContainer}>
+        <Text fontFamily="EuclidCircularA-Bold" style={styles.unsupportedText}>
+          {t('chat.unsupportedInvitation')}
+        </Text>
+      </View>
+    ),
   }
 
   const renderFooter = useMemo(() => {
-    if (isAcceptingInvitation) return <ActivityIndicator color={theme.colors.green} />
     return footer[state]
-  }, [isAcceptingInvitation, state, ageRestricted, theme.colors])
+  }, [state, ageRestricted, theme.colors, isNowSupported, isConnecting])
 
   return (
     <>
@@ -134,8 +156,9 @@ const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, a
         theme={theme}
         leftIconName="personAdd"
         rightIcon={
-          state !== InvitationState.Refused && isReceiver ? (
+          state !== InvitationState.Refused && state !== InvitationState.Unsupported && isReceiver ? (
             <TouchableOpacity
+              testID="chat-invitation-info"
               disabled={ageRestricted && state === InvitationState.Received}
               onPress={state === InvitationState.Received ? goToInvitation : goToExistingConnection}
             >
@@ -145,21 +168,21 @@ const InvitationChatView = ({ associatedRecordId: outOfBandId, metadata, role, a
         }
         title={invitationType}
       />
-      <View style={styles.containerMain}>
+      <View testID="chat-invitation" style={styles.containerMain}>
         <View style={styles.containerInfo}>
           <View style={styles.containerAvatar}>
             {isService(did) && <VerifiedIcon style={styles.containerVerifiedMark} status={serviceStatus} />}
             <Avatar uri={serviceInfo?.logoUrl ?? imageUrl ?? defaultUserImg} label={label} size="19.16%" />
           </View>
           <Text fontFamily="EuclidCircularA-Medium" style={styles.label}>
-            {serviceInfo?.name ?? label}
+            {serviceInfo?.name || label}
           </Text>
         </View>
         <Text style={styles.subTitle}>
           {isReceiver ? t('chat.invitationDescription') : t('chat.sentInvitationDescription')}
           <Text fontFamily="EuclidCircularA-SemiBold" style={styles.textSemiBold}>
             {' '}
-            {serviceInfo?.name ?? label}
+            {serviceInfo?.name || label}
           </Text>
           {!isService && t('chat.asASubConnectionOf')}
           {!isService && (

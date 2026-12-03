@@ -1,9 +1,3 @@
-import { CallEndMessage, CallOfferMessage } from '@2060.io/credo-ts-didcomm-calls'
-import { DidCommShareMediaMessage } from '@2060.io/credo-ts-didcomm-media-sharing'
-import { MessageReactionsMessage } from '@2060.io/credo-ts-didcomm-reactions'
-import { DidCommMessageReceiptsMessage } from '@2060.io/credo-ts-didcomm-receipts'
-import { DidCommProfileMessage, DidCommRequestProfileMessage } from '@2060.io/credo-ts-didcomm-user-profile'
-import { PerformMessage } from '@credo-ts/action-menu'
 import { BaseRecord } from '@credo-ts/core'
 import {
   DidCommAutoAcceptCredential,
@@ -31,10 +25,15 @@ import {
   DidCommProposePresentationV2Message,
   DidCommRequestCredentialV2Message,
   DidCommRequestPresentationV2Message,
-  DidCommTrustPingMessage,
 } from '@credo-ts/didcomm'
+import { DidCommPerformMessage } from '@credo-ts/didcomm-action-menu'
+import { CallEndMessage, CallOfferMessage } from '@credo-ts/didcomm-calls'
+import { DidCommShareMediaMessage } from '@credo-ts/didcomm-media-sharing'
 import { DidCommPushNotificationsFcmSetDeviceInfoMessage } from '@credo-ts/didcomm-push-notifications'
-import { AnswerMessage } from '@credo-ts/question-answer'
+import { DidCommAnswerMessage } from '@credo-ts/didcomm-question-answer'
+import { MessageReactionsMessage } from '@credo-ts/didcomm-reactions'
+import { DidCommMessageReceiptsMessage } from '@credo-ts/didcomm-receipts'
+import { DidCommProfileMessage, DidCommRequestProfileMessage } from '@credo-ts/didcomm-user-profile'
 import { createOobInvitation, MobileAgent } from '@src/services/agent'
 import { acceptProofRequestOrReportNoCompatible } from '@src/services/agent/proofPresentation'
 import { log, logWarn } from '@src/utils'
@@ -127,7 +126,7 @@ export const AgentActionExecuterMap: Record<AgentActionType, ActionFactory> = {
         connectionId,
         performedAction: { name: selectedItemName },
       })
-      return { outgoingMessageTypes: [PerformMessage.type.messageTypeUri] }
+      return { outgoingMessageTypes: [DidCommPerformMessage.type.messageTypeUri] }
     }
   },
   [AgentActionType.ForwardConnection]: (action) => {
@@ -143,13 +142,7 @@ export const AgentActionExecuterMap: Record<AgentActionType, ActionFactory> = {
           `${originDidcommConnection.invitationDid}) ` +
           `dest=${connection.id} (${destVersion}, ${connection.invitationDid})`
       )
-      if (sourceVersion !== destVersion) {
-        log(`Forward: version mismatch, throwing`)
-        throw new Error(
-          `Cannot forward across DIDComm versions: source is ${sourceVersion}, destination is ${destVersion}`
-        )
-      }
-      const outOfBandInvitation = createOobInvitation(originDidcommConnection)
+      const outOfBandInvitation = createOobInvitation(originDidcommConnection, connection)
       const isV2 = outOfBandInvitation instanceof DidCommOutOfBandInvitationV2
       log(
         `Forward: built ${isV2 ? 'V2' : 'V1'} OOB invitation id=${outOfBandInvitation.id}, sending through ${destVersion} connection`
@@ -189,7 +182,7 @@ export const AgentActionExecuterMap: Record<AgentActionType, ActionFactory> = {
       const { response, questionRecordId } = parameters
       const associatedRecord = await options.agent.modules.questionAnswer.sendAnswer(questionRecordId, response)
       return {
-        outgoingMessageTypes: [AnswerMessage.type.messageTypeUri],
+        outgoingMessageTypes: [DidCommAnswerMessage.type.messageTypeUri],
         associatedRecord,
       }
     }
@@ -233,8 +226,8 @@ export const AgentActionExecuterMap: Record<AgentActionType, ActionFactory> = {
     return async (options: { agent: MobileAgent }) => {
       const parameters = action.parameters as SendTrustPingParameters
       const { connectionId } = parameters
-      await options.agent.didcomm.connections.sendPing(connectionId, {})
-      return { outgoingMessageTypes: [DidCommTrustPingMessage.type.messageTypeUri] }
+      const message = await options.agent.didcomm.connections.sendPing(connectionId, {})
+      return { outgoingMessageTypes: [message.type] }
     }
   },
   [AgentActionType.CreateCallOffer]: (action) => {

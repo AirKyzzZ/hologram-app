@@ -1,3 +1,4 @@
+import AccreditationBox from './AccreditationBox'
 import Avatar from './Avatar'
 import ConnectionMainActions from './ConnectionMainActions'
 import ConnectionRefusedByAge from './ConnectionRefusedByAge'
@@ -11,7 +12,7 @@ import Modal from './Modal'
 import ModalLoading from './ModalLoading'
 import OptionsList from './OptionsList'
 import Progress from './Progress'
-import ProofOfTrust from './ProofOfTrust'
+import ProofOfTrustCard from './ProofOfTrustCard'
 import RadioButton from './RadioButton'
 import SvgIcon from './SvgIcon'
 import Switch from './Switch'
@@ -24,6 +25,7 @@ import VerifiedIcon from './VerifiedIcon'
 export * from './Buttons'
 export * from './ServiceInformation'
 export {
+  AccreditationBox,
   Avatar,
   ConnectionMainActions,
   ConnectionRefusedByAge,
@@ -38,7 +40,7 @@ export {
   ModalLoading,
   OptionsList,
   Progress,
-  ProofOfTrust,
+  ProofOfTrustCard,
   RadioButton,
   SvgIcon,
   Switch,

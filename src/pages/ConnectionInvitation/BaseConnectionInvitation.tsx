@@ -1,18 +1,18 @@
 import { DidCommConnectionRecord } from '@credo-ts/didcomm'
 import { StackActions } from '@react-navigation/native'
 import { StackScreenProps } from '@react-navigation/stack'
+import { ModalConfirmAction } from '@src/components'
 import { HeaderTitle, ModalLoading, Text } from '@src/components/common'
 import { NavigationStackParams } from '@src/components/Navigation/NavigationProps'
 import { useScrollSwipeDown } from '@src/hooks'
 import { useChats, useMobileAgent, useUserProfile } from '@src/hooks/agent'
-import { AgentActionType } from '@src/hooks/agent/actions/AgentAction'
 import { useTheme } from '@src/hooks/providers/ThemeProvider'
-import { AgentActionQueueSingleton } from '@src/services/AgentActionQueueSingleton'
-import { acceptInvitation } from '@src/services/agent/oob'
+import { ServiceStatus } from '@src/model'
+import { acceptInvitation, acceptInvitationAndWaitForRequest, DidcommInvitationType } from '@src/services/agent/oob'
 import { logError } from '@src/utils'
 import { screenHeight } from '@src/utils/responsiveUtils'
 import { toast } from '@src/utils/toast'
-import React, { ReactElement, useLayoutEffect, useTransition } from 'react'
+import React, { ReactElement, useLayoutEffect, useRef, useState, useTransition } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ScrollView, TouchableOpacity, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -40,6 +40,7 @@ interface BaseConnectionInvitationProps extends ConnectionInvitationProps {
   ageRestricted?: boolean
   onSwipeDown?: () => void
   disabledSwipeDown?: boolean
+  trustStatus?: ServiceStatus
 }
 
 const BaseConnectionInvitation = ({
@@ -49,6 +50,7 @@ const BaseConnectionInvitation = ({
   ageRestricted = false,
   onSwipeDown,
   disabledSwipeDown = true,
+  trustStatus,
 }: BaseConnectionInvitationProps) => {
   const { t } = useTranslation()
   const theme = useTheme()
@@ -68,7 +70,14 @@ const BaseConnectionInvitation = ({
   const parentConnectionId = outOfBandRecord.getTag('parentConnectionId') as string | undefined
   const invitationType = getInvitationType(invitationDid, parentConnectionId)
   const isAlreadyConnected = !!existingConnectionId
-  const canConnect = !isAlreadyConnected && !ageRestricted
+  const isResolvingTrust = trustStatus === ServiceStatus.Resolving
+  // A connected wallet accepts too: the acceptance tells the service which code was scanned, on the
+  // connection that the wallet already holds, and opens no second connection ([VSA-DC-OOB-3]).
+  const canAccept = !ageRestricted && !isResolvingTrust
+  const isSafeToConnect = trustStatus === undefined || trustStatus === ServiceStatus.Trusted
+  const hasAttachedRequest = Boolean(invitation.getRequests()?.length)
+  const [showModalUnsafeConnect, setShowModalUnsafeConnect] = useState(false)
+  const isAccepting = useRef(false)
 
   const goToChat = (connection: DidCommConnectionRecord) => {
     const chatThreadId = findOrCreateThread({ connection }).id
@@ -85,40 +94,67 @@ const BaseConnectionInvitation = ({
     else navigation.dispatch(StackActions.replace('Home'))
   }
 
-  const onPressHeaderRightButton = async () => {
-    if (canConnect) accept()
-    else if (isAlreadyConnected) {
-      const connection = await agent?.didcomm.connections.findById(existingConnectionId!)
-      if (connection) goToChat(connection)
+  const onPressHeaderRightButton = () => {
+    if (canAccept && !isSafeToConnect) setShowModalUnsafeConnect(true)
+    else if (canAccept) accept()
+    else navigation.goBack()
+  }
+
+  const onUnsafeConnect = () => {
+    setShowModalUnsafeConnect(false)
+    accept()
+  }
+
+  const goToAttachedRequest = async () => {
+    if (!agent) return
+    const result = await acceptInvitationAndWaitForRequest(
+      agent,
+      invitation,
+      outOfBandRecord,
+      undefined,
+      userProfileData?.displayName
+    )
+    if (!result.success) {
+      onPressHeaderLeftButton()
+      throw new Error(result.error)
+    }
+    if (result.invitationType === DidcommInvitationType.CredentialOffer) {
+      navigation.dispatch(
+        StackActions.replace('DidcommCredentialOffer', { credentialRecordId: result.recordId, did: invitationDid })
+      )
+    } else if (result.invitationType === DidcommInvitationType.PresentationRequest) {
+      navigation.dispatch(
+        StackActions.replace('DidcommPresentationRequest', { proofRecordId: result.recordId, did: invitationDid })
+      )
     } else {
-      navigation.goBack()
+      navigation.dispatch(StackActions.replace('EphemeralCredentialPresentation', { proofRecordId: result.recordId }))
     }
   }
 
   const accept = async () => {
-    if (!agent) return
+    if (!agent || isAccepting.current) return
+    isAccepting.current = true
     startAcceptInvitationTransition(async () => {
       try {
+        if (hasAttachedRequest) {
+          await goToAttachedRequest()
+          return
+        }
         const invitationOptions = {
           outOfBandId,
           label: userProfileData?.displayName,
           connectionId: parentConnectionId,
         }
+        // Credo reuses the connection that the wallet already holds with the inviter, and acceptInvitation
+        // confirms a v2 reuse with a trust ping. For a new v2 connection the connection listener sends the
+        // trust ping, so that the inviter creates the connection on its side with one first message.
         const { connectionRecord } = await acceptInvitation(agent.context, invitationOptions)
-        if (connectionRecord) {
-          // V2 OOB has no handshake; queue a trust-ping so the inviter creates the
-          // connection on its side.
-          if (connectionRecord.didcommVersion === 'v2') {
-            AgentActionQueueSingleton.instance.addJob({
-              type: AgentActionType.SendTrustPing,
-              parameters: { connectionId: connectionRecord.id },
-            })
-          }
-          goToChat(connectionRecord)
-        }
+        if (connectionRecord) goToChat(connectionRecord)
       } catch (error) {
         toast({ type: 'error', message: `Failed to add connection ${error}` })
         logError('Error accepting connection invitation', error)
+      } finally {
+        isAccepting.current = false
       }
     })
   }
@@ -132,26 +168,34 @@ const BaseConnectionInvitation = ({
     navigation.setOptions({
       headerTitle: () => <HeaderTitle title={headerTitles[invitationType]} theme={theme} />,
       headerLeft: () => (
-        <TouchableOpacity style={styles.btnRefuse} onPress={onPressHeaderLeftButton}>
+        <TouchableOpacity testID="invitation-refuse" style={styles.btnRefuse} onPress={onPressHeaderLeftButton}>
           <Text fontFamily="EuclidCircularA-Medium" style={styles.headerBtnText}>
             {isAlreadyConnected ? t('general.cancel') : t('general.refuse')}
           </Text>
         </TouchableOpacity>
       ),
-      headerRight: () => (
-        <TouchableOpacity style={styles.btnAccept} onPress={onPressHeaderRightButton}>
-          <Text fontFamily="EuclidCircularA-Medium" style={styles.headerBtnText}>
-            {canConnect ? t('general.accept') : t('general.done')}
-          </Text>
-        </TouchableOpacity>
-      ),
+      headerRight: () =>
+        isResolvingTrust ? null : (
+          <TouchableOpacity
+            testID={canAccept ? 'invitation-accept' : 'invitation-done'}
+            style={styles.btnAccept}
+            onPress={onPressHeaderRightButton}
+          >
+            <Text
+              fontFamily="EuclidCircularA-Medium"
+              style={[styles.headerBtnText, canAccept && !isSafeToConnect && styles.unsafeBtnText]}
+            >
+              {canAccept ? t('general.accept') : t('general.done')}
+            </Text>
+          </TouchableOpacity>
+        ),
     })
   }
 
-  useLayoutEffect(handleChangeHeaderOptions, [canConnect, theme.colors])
+  useLayoutEffect(handleChangeHeaderOptions, [canAccept, isSafeToConnect, isResolvingTrust, theme.colors])
 
   return (
-    <SafeAreaView style={styles.container} edges={['bottom']}>
+    <SafeAreaView testID="invitation-screen" style={styles.container} edges={['bottom']}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ minHeight: screenHeight + 1 }}
@@ -159,6 +203,17 @@ const BaseConnectionInvitation = ({
         onScrollEndDrag={handleScrollEndDrag}
       >
         <ModalLoading visible={isAcceptingInvitation} />
+        <ModalConfirmAction
+          visible={showModalUnsafeConnect}
+          title={t('invitation.confirmUnsafeConnect')}
+          subTitle=""
+          confirmTestID="invitation-connect-anyway"
+          confirmText={t('invitation.connectAnyway')}
+          cancelText={t('general.cancel')}
+          onClose={() => setShowModalUnsafeConnect(false)}
+          onConfirm={onUnsafeConnect}
+          onCancel={() => setShowModalUnsafeConnect(false)}
+        />
         <View style={styles.subContainer}>
           {isAlreadyConnected && (
             <AlreadyConnected

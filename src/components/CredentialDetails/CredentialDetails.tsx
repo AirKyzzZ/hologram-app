@@ -18,6 +18,7 @@ const CredentialDetails = ({ credentialDetails, middleInfo, isFetchingInfo, serv
   return (
     <View style={styles.container}>
       <DumbCredentialMainInformation
+        testID="credential-card"
         credentialMainInfo={credentialDetails.mainInfo}
         containerStyle={styles.credentialMainInfoContainer}
         isFetchingInfo={isFetchingInfo}
@@ -25,7 +26,10 @@ const CredentialDetails = ({ credentialDetails, middleInfo, isFetchingInfo, serv
         failedFetchInfo={failedFetchInfo}
       />
       {middleInfo}
-      <CredentialAttributes attributes={credentialDetails.attributes} />
+      <CredentialAttributes
+        attributes={credentialDetails.attributes}
+        schemaName={credentialDetails.mainInfo.schemaName}
+      />
     </View>
   )
 }

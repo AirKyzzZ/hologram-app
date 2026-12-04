@@ -18,8 +18,8 @@ jobs:
       matrix:
         flow: [x03]
         gpu: [guest]
-        variant: [current, notapretry]
-        attempt: [1, 2, 3]
+        variant: [audio]
+        attempt: [1, 2, 3, 4]
     env:
       GPU: ${{ matrix.gpu }}
     steps:
@@ -67,12 +67,6 @@ jobs:
         run: |
           adb install -r e2e-apks/dev.apk
           adb install -r e2e-apks/staging.apk
-
-      - name: Apply the variant
-        if: matrix.variant == 'notapretry'
-        run: |
-          sed -i 's/^          waitToSettleTimeoutMs: 500$/          waitToSettleTimeoutMs: 500\n          retryTapIfNoChange: false/' e2e/maestro/external/x03-receive-media.yaml
-          grep -n -A3 'id: "chat-voice-note-play"' e2e/maestro/external/x03-receive-media.yaml
 
       - name: Run the flow
         timeout-minutes: 30

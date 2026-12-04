@@ -144,6 +144,9 @@ tags: [external, svc-demo-issuer-accredited]
 - assertVisible: "Accept"
 - takeScreenshot: x16-b-link
 - tapOn: "Accept"
+- extendedWaitUntil:
+    visible: "Done"
+    timeout: 15000
 
 - runFlow:
     file: ../subflows/wait-peer-element.yaml

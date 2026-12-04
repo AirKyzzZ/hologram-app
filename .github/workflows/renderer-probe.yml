@@ -10,15 +10,16 @@ permissions:
 
 jobs:
   probe:
-    name: ${{ matrix.flow }} ${{ matrix.gpu }} ${{ matrix.attempt }}
+    name: ${{ matrix.flow }} ${{ matrix.variant }} ${{ matrix.attempt }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        flow: [x03, x13, x16]
-        gpu: [guest, swangle_indirect, swiftshader_indirect]
-        attempt: [1, 2]
+        flow: [x03]
+        gpu: [guest]
+        variant: [current, notapretry]
+        attempt: [1, 2, 3]
     env:
       GPU: ${{ matrix.gpu }}
     steps:
@@ -30,7 +31,7 @@ jobs:
         with:
           name: e2e-apks
           path: e2e-apks
-          run-id: 47143175228
+          run-id: 47171773921
           github-token: ${{ github.token }}
 
       - name: Set up JDK 17
@@ -67,6 +68,10 @@ jobs:
           adb install -r e2e-apks/dev.apk
           adb install -r e2e-apks/staging.apk
 
+      - name: Apply the variant
+        if: matrix.variant == 'notapretry'
+        run: sed -i 's/          waitToSettleTimeoutMs: 500/          waitToSettleTimeoutMs: 500\n          retryTapIfNoChange: false/' e2e/maestro/external/x03-receive-media.yaml && grep -n -A3 'id: "chat-voice-note-play"' e2e/maestro/external/x03-receive-media.yaml
+
       - name: Run the flow
         timeout-minutes: 30
         env:
@@ -77,5 +82,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: probe-${{ matrix.flow }}-${{ matrix.gpu }}-${{ matrix.attempt }}
+          name: probe-${{ matrix.flow }}-${{ matrix.variant }}-${{ matrix.attempt }}
           path: e2e-out

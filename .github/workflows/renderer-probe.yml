@@ -70,7 +70,9 @@ jobs:
 
       - name: Apply the variant
         if: matrix.variant == 'notapretry'
-        run: sed -i 's/          waitToSettleTimeoutMs: 500/          waitToSettleTimeoutMs: 500\n          retryTapIfNoChange: false/' e2e/maestro/external/x03-receive-media.yaml && grep -n -A3 'id: "chat-voice-note-play"' e2e/maestro/external/x03-receive-media.yaml
+        run: |
+          sed -i 's/^          waitToSettleTimeoutMs: 500$/          waitToSettleTimeoutMs: 500\n          retryTapIfNoChange: false/' e2e/maestro/external/x03-receive-media.yaml
+          grep -n -A3 'id: "chat-voice-note-play"' e2e/maestro/external/x03-receive-media.yaml
 
       - name: Run the flow
         timeout-minutes: 30
